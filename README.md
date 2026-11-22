@@ -499,6 +499,193 @@ accuracy claims, or A4 functionality are added. Only this RF-DETR backend and
 canonical model frame are implemented; GPU/YOLO/raw-space models are unsupported.
 The backend loader is a single function boundary for later supported adapters.
 
+## Unified evaluation (A4a)
+
+A4a scores **saved A3 raw predictions**; it never loads the checkpoint or reruns
+inference. Activate A1's environment and configure A2's asset roots as above.
+The existing `vision-experiments/scripts/evaluate_resistors.py` must be available:
+the evaluator imports its `read_labels`, `endpoint_distances`, `deduplicate`,
+`assign_matches` (legacy mode), and `finite_stats` functions without calling its
+inference entry point. The default location is the sibling `vision-experiments`
+checkout; override with `--experiments-dir` / `BREADBOARD_EXPERIMENTS_DIR`.
+Its path and SHA-256 are recorded in every result. No new dependencies are needed.
+
+### CLI and API
+
+From the repository root, with A1's environment activated:
+
+~~~bash
+python -m breadboard evaluate \
+  --run out/a3-canonical-smoke \
+  --dataset rp170-canonical --split val \
+  --assets-config environments/cv/assets.local.json \
+  --match-px 32 --endpoint-px 8 --dedup-px 8 \
+  --output out/evaluation-rp170
+
+# Use an existing A3 run made from the external canonical images:
+python -m breadboard evaluate \
+  --run /path/to/existing/external-a3-run \
+  --dataset external-resistors-67 --split unsplit \
+  --assets-config environments/cv/assets.local.json \
+  --match-px 8 --endpoint-px 8 \
+  --output out/evaluation-external
+~~~
+
+Outputs require a **new directory**, including when an existing directory is empty.
+Exit codes: `0` = complete dataset coverage with no unmatched run inputs;
+`1` = partial coverage or no evaluable images (reports still written);
+`2` = invalid setup. Valid raw predictions from a postprocessing/visualization
+failure remain evaluable; the original failure is retained in coverage and image records.
+
+~~~python
+from breadboard.evaluation import evaluate_run
+from breadboard.registry import Registry
+
+report = evaluate_run(
+    "out/a3-canonical-smoke", "rp170-canonical", "out/evaluation-api",
+    split="val", match_px=32, endpoint_px=8, dedup_px=8,
+    registry=Registry(config="environments/cv/assets.local.json"),
+    # confidence=0.6,  # optional; cannot be below the saved inference threshold
+    # matching_policy="legacy-hungarian-postgate-v1",
+    # experiments_dir="../vision-experiments",
+)
+print(report["coverage"], report["metrics"])
+~~~
+
+`--annotations` / `annotations=` optionally locates the registered annotation
+asset elsewhere: the complete ZIP for RP170, or the endpoint JSON for the external
+set. It must match A2's checksum. Register changed labels as a new dataset entry
+instead of silently changing the ground truth for an existing ID.
+
+### Validation, annotation support, and coverage
+
+The full registered split is the coverage denominator, even for a small inference
+run. Every asset checksum is checked before scoring. The recorded checkpoint
+checksum and model metadata must agree with A2; the checkpoint file itself is
+unnecessary. Saved raw predictions must agree with the run's image/model IDs,
+confidence floor, dimensions, endpoint schema, and coordinate space.
+
+Image names plus byte checksums establish identity against ZIP members. Renamed
+inputs can match a unique byte checksum. Duplicate/ambiguous inputs, changed image
+bytes, missing raw files, and invalid predictions are reported without scoring.
+Original loose input photographs need not still exist. A changing source run is
+rejected before writing output; evaluate a stable saved snapshot.
+
+Both registered datasets are canonical. A4a therefore requires A3 canonical
+inputs from those datasets; a newly rectified raw photograph is not assumed to
+share the annotation frame. No implicit coordinate transforms, clipping, resizing,
+or hole snapping are applied. Nontrivial EXIF orientation in a registered image
+requires an explicit annotation transform and is rejected.
+
+RP170 labels use the existing YOLO-pose reader, with additional checks for class 0,
+11 finite fields, two annotated endpoints, and image bounds. Images with absent or
+invalid labels remain in coverage. Empty label files represent negative images.
+External JSON supports the existing per-image `endpoints[2]` form and the
+`resistors: [{id, endpoints}, ...]` form used by the exact-hole evaluation reader;
+`resistors: []` explicitly represents a negative image. The forms cannot be mixed.
+Each endpoint uses `x_px`/`y_px`; each image needs its filename and `width_px`/
+`height_px`. Multiple resistors are supported; missing annotations do not imply
+an empty image. Duplicate/foreign annotation image identities are setup errors.
+
+`metrics_scope` is `evaluated_images_only`. Failed/missing/rejected images remain
+in `coverage` and `per_image.json`; they are **not** silently scored as empty
+detections, and their unknown FP/FN counts are not fabricated. Coverage reports
+known ground-truth counts on unevaluated images separately. If nothing can be
+scored, aggregate `metrics` is null.
+
+### Scoring policies and historical compatibility
+
+Both policies filter at the saved confidence threshold (or an explicit higher
+threshold), then reuse confidence-first pixel deduplication: remove a prediction
+when **both** aligned endpoint errors against a retained prediction are strictly
+below `dedup_px`. At exactly the tolerance, the detection is retained. This is
+pixel deduplication, not A3's predicted-hole-pair deduplication.
+
+- `gated-max-cardinality-v1` (default): valid pairs have maximum endpoint error
+  **at most** `match_px`. Hungarian assignment first maximizes the number of valid
+  pairs, then minimizes their total maximum-endpoint distance. Endpoints are
+  sorted lexicographically by `(x, y)` before the unchanged minimum-sum alignment
+  and deduplication functions, making equal-cost alignment ties independent of
+  supplied endpoint order. Saved prediction/annotation coordinates remain unchanged.
+- `legacy-hungarian-postgate-v1`: calls the original matching and deduplication
+  functions on the original endpoint order. It minimizes total distance before
+  rejecting pairs outside the gate, preserving historical scoring and tie behavior.
+
+The pre-gate issue is confirmed by a regression with distance matrix
+`[[0, 10], [sqrt(73), sqrt(333)]]` and gate 10. Legacy matching selects the diagonal
+and rejects one pair: TP=1, FP=1, FN=1. The corrected policy selects the valid
+off-diagonal: TP=2, FP=0, FN=0. Equal-sum endpoint alignment ties also have a
+regression: legacy can choose errors `[20, 0]` instead of `[10, 10]` after an
+endpoint reversal; deterministic ordering removes this order dependence.
+
+Precision, recall, and F1 use deduplicated one-to-one detection counts.
+Zero-denominator precision/recall/F1 are zero, matching the historical script.
+Localization summaries cover **matched endpoints only** (mean/median/p90/max,
+rounded to three decimals by the existing helper). The both-endpoints percentage
+uses matched resistors as its denominator and `endpoint_px` as an inclusive
+tolerance; it is null when there are no matches. Require
+`0 <= endpoint_px <= match_px`; deduplication tolerance is independently nonnegative.
+
+No physical-hole or electrical-node accuracy is computed. The annotation adapters
+follow the existing audit/exact-hole input conventions; their one-resistor audit
+assumption and predicted-hole deduplication are not imported into pixel scoring.
+Original scripts and historical results are unchanged.
+
+### Output schema (version 1)
+
+| File | Contents |
+|---|---|
+| `evaluation.json` | Model/dataset IDs, split, checkpoint/annotation/asset checksums, source run path/checksum and A3 metadata, evaluation settings and named policies, helper/implementation hashes, runtime versions, coverage, aggregate metrics, output paths |
+| `per_image.json` | `{schema_version, images: [...]}`; dataset member/name/hash, inference record and status, evaluation status/error, ground-truth count, raw prediction path/hash, per-image metrics, filtered/deduplicated IDs, unmatched predictions and annotations; foreign inputs have `scope: "run_only"` |
+| `matches.json` | `{schema_version, matches: [...]}`; dataset image/member, A3 image ID, original prediction (ID/class/confidence/box/endpoints), ground-truth ID/class/endpoints, two endpoint errors, maximum error, tolerance outcome |
+
+Each match records `endpoint_error_order`: `prediction_xy_lexicographic` for the
+corrected policy, `prediction_raw_order` for legacy. Endpoint errors follow that
+prediction ordering after minimum-sum alignment to the interchangeable truth pair.
+Consumers must check `status` and `coverage` before interpreting metrics. For
+example, `{"status":"missing_inference","metrics":null}` is not a missed resistor.
+
+### Verified locally (2026-11-22)
+
+The actual saved `out/a3-canonical-smoke` run was scored against RP170 `val`, with
+confidence 0.5, match gate 32 px, endpoint tolerance 8 px, and deduplication 8 px.
+Only **2/155** images were in the run: TP=6, FP=0, FN=0; matched endpoint mean
+0.784 px; both endpoints within 8 px for 6/6 matches. The other 153 images and
+one unmatched invalid run input are explicitly reported. These are smoke-test
+metrics, **not** full RP170 validation accuracy.
+
+The opt-in verification also adapts the existing external 67-image prediction
+cache to A3's JSON shape in a temporary test directory, explicitly marking that
+provenance (it is not a new A3 inference run). Both policies reproduce historical
+TP/FP/FN, precision, recall, and F1 at 4/8/16/32 px. At 8 px: TP=64, FP=4, FN=3,
+F1=0.9481481481. No prediction or source annotation was regenerated.
+Historical external localization summaries use the highest-confidence prediction;
+A4a uses matched predictions, so those localization summaries are not claimed
+equivalent. Full RP170 historical results used different inference settings and
+have not been reproduced from this two-image A3 run.
+
+~~~bash
+python -m pytest tests/test_evaluation.py -q
+# Optional: requires both A2 asset roots, the saved smoke run, and existing
+# vision-experiments/outputs/bias-audit-2026-11-21 cache files.
+BREADBOARD_EVALUATION_LOCAL_ASSETS=1 \
+BREADBOARD_ASSET_CONFIG=environments/cv/assets.local.json \
+python -m pytest tests/test_evaluation_local.py -v
+~~~
+
+Verification with A1's existing environment: 75 focused A4a tests passed; the full
+Classifier suite passed **601 tests**, with 60 skips (58 existing asset-dependent
+tests and two opt-in A4a checks). Both opt-in local checks also passed when enabled.
+Repository lint and formatting checks passed. The type-checking gate remains
+unverified because pyright is not installed; no dependencies were installed.
+
+Routine tests use small generated fixtures and no models. The original helper
+repository is required; helper-dependent tests explicitly skip when unavailable.
+There are no new packages or changes to A1/A2/A3 algorithms. Physical-build
+independence and exact-hole ground truth remain unverified. A4b may consume the
+saved match/unmatched records for failure analysis; visualization/reporting and
+A5 model comparison are not implemented here.
+
 ## Try it
 
 The example circuits live in `examples/`. The BasicBoard ones are built from its **measured**

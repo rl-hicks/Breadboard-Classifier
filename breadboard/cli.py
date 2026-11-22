@@ -179,6 +179,39 @@ def cmd_infer(args: argparse.Namespace) -> int:
     return 0 if report["status"] == "complete" else 1
 
 
+def cmd_evaluate(args: argparse.Namespace) -> int:
+    from zipfile import BadZipFile
+
+    from breadboard.evaluation import evaluate_run
+    from breadboard.registry import Registry
+
+    try:
+        report = evaluate_run(
+            args.run,
+            args.dataset,
+            args.output,
+            split=args.split,
+            match_px=args.match_px,
+            endpoint_px=args.endpoint_px,
+            dedup_px=args.dedup_px,
+            confidence=args.confidence,
+            matching_policy=args.matching_policy,
+            annotations=args.annotations,
+            registry=Registry(config=args.assets_config),
+            experiments_dir=args.experiments_dir,
+        )
+    except (ValueError, KeyError, OSError, BadZipFile) as exc:
+        print(f"evaluation setup failed: {exc}", file=sys.stderr)
+        return 2
+    coverage = report["coverage"]
+    print(
+        f"Evaluated {coverage['evaluated_images']}/{coverage['dataset_images']} "
+        f"dataset images; {coverage['unmatched_run_inputs']} unmatched run inputs."
+    )
+    print(f"Evaluation: {Path(report['output_dir']) / 'evaluation.json'}")
+    return 0 if report["status"] == "complete" else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -m breadboard",
@@ -230,6 +263,51 @@ def main(argv: list[str] | None = None) -> int:
         help="Hartley repository containing unchanged helpers.py",
     )
     infer.set_defaults(func=cmd_infer)
+
+    evaluate = sub.add_parser("evaluate", help="evaluate saved A3 resistor predictions")
+    evaluate.add_argument(
+        "--run", required=True, type=Path, help="A3 run.json or directory"
+    )
+    evaluate.add_argument("--dataset", required=True, help="A2 registered dataset ID")
+    evaluate.add_argument(
+        "--split", required=True, help="registered split, e.g. val/unsplit"
+    )
+    evaluate.add_argument("-o", "--output", required=True, type=Path)
+    evaluate.add_argument(
+        "--match-px",
+        required=True,
+        type=float,
+        help="inclusive maximum endpoint distance for a valid match",
+    )
+    evaluate.add_argument(
+        "--endpoint-px",
+        type=float,
+        default=8.0,
+        help="both-endpoints tolerance, at most match-px (default 8)",
+    )
+    evaluate.add_argument("--dedup-px", type=float, default=8.0)
+    evaluate.add_argument(
+        "--confidence",
+        type=float,
+        help="filter cached predictions; cannot lower saved threshold",
+    )
+    evaluate.add_argument(
+        "--matching-policy",
+        default="gated-max-cardinality-v1",
+        choices=("gated-max-cardinality-v1", "legacy-hungarian-postgate-v1"),
+    )
+    evaluate.add_argument(
+        "--annotations",
+        type=Path,
+        help="registered annotation asset at an alternate local path",
+    )
+    evaluate.add_argument("--assets-config", type=Path)
+    evaluate.add_argument(
+        "--experiments-dir",
+        type=Path,
+        help="vision-experiments repository containing scoring helpers",
+    )
+    evaluate.set_defaults(func=cmd_evaluate)
 
     args = ap.parse_args(argv)
     return args.func(args)
