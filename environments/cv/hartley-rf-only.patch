@@ -1,0 +1,36 @@
+diff --git a/inference.py b/inference.py
+index 0f8c921..857fa49 100644
+--- a/inference.py
++++ b/inference.py
+@@ -13,10 +13,11 @@ from helpers import keypoints_to_components, draw_keypoints, resize_width, remap
+ from breadboard.rectify import rectify, load_photo
+ from breadboard.netlist import Netlist
+
+-from typing import Literal
++from typing import Literal, TYPE_CHECKING
+
+ from rfdetr import RFDETRKeypointPreview
+-from ultralytics import YOLO
++if TYPE_CHECKING:
++    from ultralytics import YOLO
+
+ from pathlib import Path
+
+@@ -62,7 +63,7 @@ def load_images(image_paths: list[Path], should_rectify: bool):
+         else:
+             yield image, path
+
+-def predict_yolo(model: YOLO, image: np.ndarray, **kwargs):
++def predict_yolo(model: "YOLO", image: np.ndarray, **kwargs):
+     # yolo assumes numpy images are BGR
+     results = model.predict(image[..., ::-1], **kwargs)
+
+@@ -90,6 +91,8 @@ def run(model_path: Path, image_paths: list[Path], input_space: Literal["canonic
+         case "rf-detr":
+             model = RFDETRKeypointPreview(pretrain_weights=model_path)
+         case "yolo":
++            from ultralytics import YOLO
++
+             model = YOLO(model_path)
+         case _:
+             raise SystemExit(f"Unknown model type '{model_type}'. Pass yolo or rf-detr explicitly to --model-type")

@@ -150,6 +150,35 @@ def cmd_rectify(args: argparse.Namespace) -> int:
     return 0 if rect.ok else 1
 
 
+def cmd_infer(args: argparse.Namespace) -> int:
+    # Keep RF-DETR and Hartley dependencies out of the existing checker commands.
+    from breadboard.inference import InferenceError, run_inference
+    from breadboard.registry import Registry, RegistryError
+
+    try:
+        registry = Registry(config=args.assets_config)
+        report = run_inference(
+            args.model,
+            args.inputs,
+            args.output,
+            input_space=args.input_space,
+            confidence=args.confidence,
+            resolution=args.resolution,
+            visualize=args.visualize,
+            circuit_json=args.circuit_json,
+            registry=registry,
+            hartley_dir=args.hartley_dir,
+        )
+    except (InferenceError, RegistryError, KeyError, OSError) as exc:
+        print(f"inference setup failed: {exc}", file=sys.stderr)
+        return 2
+    for image in report["images"]:
+        detail = f": {image['error']}" if image["error"] else ""
+        print(f"{image['id']} {image['status']} {image['input_path']}{detail}")
+    print(f"Run manifest: {Path(report['output_dir']) / 'run.json'}")
+    return 0 if report["status"] == "complete" else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -m breadboard",
@@ -172,6 +201,35 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("photo")
     r.add_argument("-o", "--out", default="out", help="directory for the images")
     r.set_defaults(func=cmd_rectify)
+
+    infer = sub.add_parser("infer", help="run a registered RF-DETR model on photos")
+    infer.add_argument("inputs", nargs="+", type=Path, help="images or directories")
+    infer.add_argument("--model", required=True, help="A2 registered model identifier")
+    infer.add_argument(
+        "-o",
+        "--output",
+        required=True,
+        type=Path,
+        help="new output directory; existing directories are refused",
+    )
+    infer.add_argument("--input-space", choices=("raw", "canonical"), default="raw")
+    infer.add_argument("--confidence", type=float, help="override registry confidence")
+    infer.add_argument("--resolution", type=int, help="square inference size in pixels")
+    infer.add_argument(
+        "--visualize",
+        action="store_true",
+        help="save detection/keypoint and predicted-hole images",
+    )
+    infer.add_argument(
+        "--circuit-json", action="store_true", help="save predicted partial Netlist JSON"
+    )
+    infer.add_argument("--assets-config", type=Path, help="A2 local asset-root config")
+    infer.add_argument(
+        "--hartley-dir",
+        type=Path,
+        help="Hartley repository containing unchanged helpers.py",
+    )
+    infer.set_defaults(func=cmd_infer)
 
     args = ap.parse_args(argv)
     return args.func(args)

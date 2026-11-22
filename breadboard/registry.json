@@ -1,0 +1,276 @@
+{
+  "schema_version": 1,
+  "models": [
+    {
+      "id": "rf-detr-resistor-synth10kv0-rp170",
+      "architecture": "rf-detr",
+      "assets": {
+        "checkpoint": {
+          "root": "experiments",
+          "path": "checkpoints/rf-detr-704-square-norm-synth10kv0-rp170.pth",
+          "filename": "rf-detr-704-square-norm-synth10kv0-rp170.pth",
+          "sha256": "9c6220f3cd78e34bfa2d62fce6c0051dc86e9b734d3cd9185c8ed9e67e241fc9"
+        }
+      },
+      "classes": [
+        "resistor"
+      ],
+      "keypoints": {
+        "schema": "resistor-lead-endpoints-v1",
+        "names": [
+          "endpoint_0",
+          "endpoint_1"
+        ],
+        "definitions": [
+          "First resistor lead insertion point",
+          "Second resistor lead insertion point"
+        ],
+        "ordering": "x_ascending",
+        "interchangeable": true
+      },
+      "input_space": "canonical",
+      "image_size_wh": [
+        1024,
+        340
+      ],
+      "inference": {
+        "resolution_hw": [
+          696,
+          696
+        ],
+        "resolution_multiple": 24,
+        "device": "cpu",
+        "confidence_threshold": 0.5,
+        "loader": "RFDETRKeypointPreview.from_checkpoint",
+        "settings": {
+          "threads": 2,
+          "seed": 470
+        },
+        "runtime": {
+          "python": "3.12.3",
+          "rfdetr": "1.11.2",
+          "torch": "2.15.0+cpu",
+          "supervision": "0.31.4"
+        },
+        "saved_resolution": 704,
+        "notes": [
+          "704 is not divisible by 24 in the validated runtime; 696 is the A1 smoke-test size.",
+          "Canonical image coordinates are 1024x340, distinct from the model's square inference resolution."
+        ]
+      },
+      "provenance": {
+        "description": "Existing Hartley RF-DETR checkpoint in vision-experiments; advertised as synthetic-then-real resistor training.",
+        "references": [
+          "resistor-pose-inference/README.md at 10bbb1da60e775a662c9ee3d20331a383213d3a6",
+          "https://drive.google.com/drive/folders/1q1aeZAD8EObkU-Xv94Z3PWu0Ct1-8Mno",
+          "vision-experiments/outputs/bias-audit-2026-11-21/inference-metadata.json",
+          "Breadboard-Classifier/README.md: A1 verification"
+        ]
+      },
+      "verification": {
+        "status": "runtime_verified",
+        "date": "2026-11-22",
+        "verified": [
+          "Checkpoint SHA256",
+          "A1 CPU loading and sample inference at 696x696",
+          "Two resistor keypoints and Netlist mapping"
+        ],
+        "documented": [
+          "Training stages and x-ordered keypoint convention are described by Hartley"
+        ],
+        "unknown": [
+          "Independent reconstruction of training history",
+          "Generalization beyond the available evaluation data"
+        ]
+      },
+      "limitations": [
+        "Resistors only",
+        "Object confidence is not independently calibrated endpoint/hole confidence"
+      ]
+    }
+  ],
+  "datasets": [
+    {
+      "id": "rp170-canonical",
+      "assets": {
+        "images": {
+          "root": "experiments",
+          "path": "datasets/rp170-expanded-norm-x.zip",
+          "filename": "rp170-expanded-norm-x.zip",
+          "sha256": "3bc40bb9947cf8669e35c70d18b5144726737c54862309a36854bb10c470c3e7"
+        }
+      },
+      "annotation_asset": "images",
+      "annotation_format": "yolo-pose-2x3",
+      "annotation_layout": "rp170-expanded-norm-x/{images,labels}/{train,val}; data.yaml in the archive root folder",
+      "classes": [
+        "resistor"
+      ],
+      "keypoints": {
+        "schema": "resistor-lead-endpoints-v1",
+        "names": [
+          "endpoint_0",
+          "endpoint_1"
+        ],
+        "definitions": [
+          "First resistor lead insertion point",
+          "Second resistor lead insertion point"
+        ],
+        "ordering": "x_ascending",
+        "interchangeable": true
+      },
+      "input_space": "canonical",
+      "image_size_wh": [
+        1024,
+        340
+      ],
+      "image_count": 684,
+      "splits": {
+        "train": 529,
+        "val": 155
+      },
+      "annotation_counts": {
+        "train": 2439,
+        "val": 655
+      },
+      "physical_splits_verified": false,
+      "exact_hole_labels": {
+        "status": "absent",
+        "details": "YOLO labels encode pixel-normalized endpoints/visibility, not physical hole IDs."
+      },
+      "grouping": {
+        "status": "documented",
+        "count": 170,
+        "independently_verified": false,
+        "method": "Hartley describes 170 represented breadboard configurations with repeated lighting/images, split by background.",
+        "source": "resistor-pose-inference/README.md",
+        "limitations": "No independently verified per-image physical-build assignments or split manifest is available."
+      },
+      "provenance": {
+        "description": "Existing RP170 canonical archive provided by Hartley.",
+        "references": [
+          "https://drive.google.com/file/d/1KQBOJMpaBLqgEBzrtLQNEKsB7ndpKuRj/view",
+          "resistor-pose-inference/README.md at 10bbb1da60e775a662c9ee3d20331a383213d3a6",
+          "vision-experiments/outputs/evaluation-val-full/summary.json"
+        ]
+      },
+      "verification": {
+        "status": "asset_verified",
+        "date": "2026-11-22",
+        "verified": [
+          "SHA256",
+          "All 684 image headers are 1024x340",
+          "529 train / 155 val images, with matching labels",
+          "3094 class-0 labels, each with 11 fields and nondecreasing endpoint x coordinates"
+        ],
+        "documented": [
+          "Canonical preprocessing and physical-build split procedure described by Hartley"
+        ],
+        "unknown": [
+          "Physical-build split independence",
+          "Capture/training history for individual images"
+        ]
+      },
+      "limitations": [
+        "No test split in this archive",
+        "Repeated images/captures are not independent builds",
+        "Filename-group leakage checks do not establish physical-build separation",
+        "No independently verified exact-hole labels"
+      ]
+    },
+    {
+      "id": "external-resistors-67",
+      "assets": {
+        "images": {
+          "root": "external",
+          "path": "normalized resistor dataset 2.zip",
+          "filename": "normalized resistor dataset 2.zip",
+          "sha256": "c667c5427b281b7754c33a14509024f45b61b373d687d93b38631572363ea4df"
+        },
+        "annotations": {
+          "root": "external",
+          "path": "resistor_annotations.json",
+          "filename": "resistor_annotations.json",
+          "sha256": "8a3b67a6431521a37147878f10e3bd36a30198b90f47c7e210b546b5613b56b7"
+        }
+      },
+      "annotation_asset": "annotations",
+      "annotation_format": "resistor-endpoint-json",
+      "annotation_layout": "images[]: image, width_px, height_px, resistor, endpoints[2]; coordinates are pixels",
+      "classes": [
+        "resistor"
+      ],
+      "keypoints": {
+        "schema": "resistor-lead-endpoints-v1",
+        "names": [
+          "endpoint_0",
+          "endpoint_1"
+        ],
+        "definitions": [
+          "First resistor lead insertion point",
+          "Second resistor lead insertion point"
+        ],
+        "ordering": "annotation_order",
+        "interchangeable": true
+      },
+      "input_space": "canonical",
+      "image_size_wh": [
+        1024,
+        340
+      ],
+      "image_count": 67,
+      "splits": {
+        "unsplit": 67
+      },
+      "annotation_counts": {
+        "unsplit": 67
+      },
+      "physical_splits_verified": false,
+      "exact_hole_labels": {
+        "status": "absent",
+        "details": "All 134 endpoint hole_id values are null. Manual pixel labels are not independently verified hole labels."
+      },
+      "grouping": {
+        "status": "inferred",
+        "count": 13,
+        "independently_verified": false,
+        "method": "Existing analysis forms connected groups of unordered annotation endpoint pairs within 8 pixels.",
+        "source": "vision-experiments/outputs/bias-audit-2026-11-21/scored-records.json; scripts/summarize_bias_audit.py:clusters",
+        "limitations": "13 heuristic groups, not verified physical builds; assignments are not embedded in this registry."
+      },
+      "provenance": {
+        "description": "Locally supplied normalized resistor images and intermediate annotation JSON; source_job_id 4754902.",
+        "references": [
+          "resistor_annotations.json top-level format/coordinate_system/note",
+          "vision-experiments/outputs/bias-audit-2026-11-21/data-audit.json",
+          "vision-experiments/outputs/exact-hole-review-2026-11-21/summary.json"
+        ]
+      },
+      "verification": {
+        "status": "asset_verified",
+        "date": "2026-11-22",
+        "verified": [
+          "Both asset SHA256 values",
+          "67 image headers and annotation records at 1024x340",
+          "One resistor per annotation record, 134 endpoints, zero hole IDs",
+          "Existing audit records 22 horizontal and 45 vertical samples"
+        ],
+        "documented": [
+          "Images were supplied as normalized/rectified",
+          "Existing audit describes a single capture session"
+        ],
+        "unknown": [
+          "Independent physical-build identities",
+          "Independence from model training data",
+          "Raw-image rectification provenance"
+        ]
+      },
+      "limitations": [
+        "Unsplit evaluation collection, not a verified held-out physical-build split",
+        "No empty-board negatives, multi-resistor scenes, or diagonal samples",
+        "Repeated configurations reduce sample independence",
+        "Exact-hole accuracy is unavailable"
+      ]
+    }
+  ]
+}

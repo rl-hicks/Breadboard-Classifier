@@ -1,4 +1,5 @@
 venv/
+.venv/
 __pycache__/
 *.pyc
 .DS_Store
@@ -27,3 +28,6 @@ STEMACES-Kit-Contents-List.docx
 
 # Downloaded model weights (fetched on first use; see breadboard/rectify.py).
 data/models/
+
+# Machine-local A2 asset locations.
+/environments/cv/assets.local.json

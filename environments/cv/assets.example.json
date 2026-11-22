@@ -1,0 +1,6 @@
+{
+  "roots": {
+    "experiments": "../../../vision-experiments",
+    "external": "/absolute/path/to/external-assets"
+  }
+}

@@ -20,6 +20,485 @@ The gate's type check needs `pyright` on the PATH, which the line above does not
 "types" and nothing else is wrong. In a fresh clone about 58 tests skip, because the photos and
 recordings they use are not in git (`CLAUDE.md`, "Test data, baselines and knobs").
 
+## RF-DETR environment (A1)
+
+Use this separate environment for the existing resistor checkpoint and evaluation
+scripts. All A1 changes were made on feature branch
+`feat/a1-reproducible-cv-environment` in both repositories. It preserves both existing environments: `venv/` here and
+`../vision-experiments/.venv/`. The supported target is **Linux/WSL x86_64,
+CPython 3.12, CPU**; verified on Ubuntu 24.04 with Python 3.12.3 and uv 0.11.28.
+GPU, native Windows, other Python minors, and YOLO are outside A1.
+
+### Reproduce the environment
+
+Prerequisites: Python 3.12 with venv support and uv 0.11.28 on PATH (for example,
+install that uv version with pipx). On minimal Linux installations, OpenCV may
+also need the distribution's `libgl1` and GLib runtime packages. Dependency
+installation needs network access; verification does not.
+
+Keep the existing sibling layout:
+
+```text
+cs470/
+  Breadboard-Classifier/       # team checkout containing this A1 configuration
+  resistor-pose-inference/     # Hartley's source
+  vision-experiments/          # existing scripts and local assets
+    scripts/
+    checkpoints/rf-detr-704-square-norm-synth10kv0-rp170.pth
+    datasets/rp170-expanded-norm-x.zip
+```
+
+Use the team checkout containing these A1 files. The audited Classifier base was
+`80a3176610d7c2093612f2647c574dd19d4ff97f`; do not reset an A1 checkout to that
+base. Hartley's audited revision was `10bbb1da60e775a662c9ee3d20331a383213d3a6`.
+Supply the existing checkpoint, evaluation scripts, and sample ZIP from the
+project's local assets; they are not installed, downloaded, or bundled here.
+Alternatively the verifier accepts `--image /path/to/canonical-image.jpg`
+instead of reading the ZIP. The image must already be 1024x340 and contain a resistor.
+
+Hartley's root script imports YOLO eagerly even for RF-DETR. On an unmodified
+checkout at the audited revision, apply the supplied **import-only** compatibility
+patch on a feature branch. It postpones the existing YOLO import until its branch
+is selected; it does not change inference or evaluation algorithms:
+
+```bash
+# Run from Breadboard-Classifier. Do this once on a clean Hartley checkout.
+git -C ../resistor-pose-inference switch -c feat/a1-rf-imports \
+  10bbb1da60e775a662c9ee3d20331a383213d3a6
+git -C ../resistor-pose-inference apply --check \
+  "$PWD/environments/cv/hartley-rf-only.patch"
+git -C ../resistor-pose-inference apply \
+  "$PWD/environments/cv/hartley-rf-only.patch"
+
+cd environments/cv
+uv sync --locked --python python3.12 --no-python-downloads
+uv pip check --python .venv/bin/python
+.venv/bin/python -B verify.py
+```
+
+Skip patch application when the Hartley checkout already contains these changes.
+`uv sync` creates only `environments/cv/.venv/`; do not override
+`UV_PROJECT_ENVIRONMENT` to point to either old environment. The lock includes the
+default development group for the tests below. Use `--locked`, not an update or
+upgrade command. The local Classifier is installed editable from `../..`; its
+source revision is supplied by the team checkout rather than downloaded from Git.
+
+### Dependency and compatibility decisions
+
+| Dependency | Supported version |
+|---|---|
+| Python | 3.12.x; verified 3.12.3 |
+| RF-DETR | 1.11.2 (base inference package; no training extras) |
+| PyTorch / torchvision | 2.15.0+cpu / 0.29.2+cpu |
+| supervision | 0.31.4 |
+| NumPy / SciPy | 2.5.4 / 1.18.1 |
+| Pillow / Matplotlib | 13.0.0 / 3.11.2 |
+| OpenCV / ONNX Runtime | 5.0.0.93 / 1.31.1 |
+| fastquadtree | 2.4.2 |
+| pytest / Ruff | 9.2.0 / 0.17.3 |
+
+`environments/cv/pyproject.toml` declares the environment and constrains the union
+of versions installed in the two working environments. Constraints only restrict
+packages needed by the selected dependency graph; they do not install unused
+packages. `uv.lock` records the complete resolved graph, sources, and artifact
+hashes. PyTorch and torchvision use an explicit CPU-only index, while other
+registry dependencies use PyPI. Setuptools is held at 78.1.0 for both runtime and
+editable-build resolution. There are no RF-DETR training extras, Albumentations,
+Ultralytics, TensorFlow, DocAligner, or separately installed breadboard-normalizer.
+
+The successful historical RF-DETR runs came from
+`vision-experiments/.venv` (Python 3.12.3, RF-DETR 1.11.2, torch 2.15.0+cpu).
+Classifier's `venv` supplied the geometry/rectification dependencies; both old
+environments passed `pip check` before this work. The new environment combines
+their compatible pinned dependencies without upgrading either original environment.
+
+Hartley's `pyproject.toml`, `.python-version`, and lock declare Python 3.13.
+No reason for that minimum is recorded, and no 3.13-only requirement was found in
+the used RF-DETR path: RF-DETR and supervision declare Python >=3.10, and the
+actual Hartley imports and smoke inference pass under 3.12.3. We leave Hartley's
+package metadata alone and use its root source modules in this environment.
+Do **not** run Hartley's `uv sync` or install its package into this environment:
+that would select its older upstream Classifier and YOLO dependencies. Its
+packaged console entry point is still a placeholder. The import patch is
+distributed here so reproduction does not depend on an unpublished Hartley branch.
+
+The Classifier dependency always resolves to this team's checkout, including its
+already-vendored normalizer. Hartley's upstream Git dependency
+(`stonestephenson/Breadboard-Classifier`, locked there at `758d5a3`) is bypassed.
+
+### Verification and existing tests
+
+`verify.py` checks Python/platform, every locked registry version, imports and
+module locations, checkpoint SHA256, checkpoint loading, and resolution validity.
+It calls the existing `RFDETRKeypointPreview.from_checkpoint(..., device="cpu")`
+API and predicts on one local canonical image, then uses Hartley's existing
+mapping and the team's Netlist serializer. It makes no evaluation changes and
+writes no prediction/report files. Network connections are blocked during the
+model check, so a missing asset cannot silently trigger a model download.
+
+The expected checkpoint SHA256 is
+`9c6220f3cd78e34bfa2d62fce6c0051dc86e9b734d3cd9185c8ed9e67e241fc9`.
+The saved model resolution is 704, but the installed runtime requires multiples
+of `patch_size * num_windows = 12 * 2 = 24`. The smoke test explicitly uses
+**696x696**, matching the existing external audit. The earlier endpoint evaluator
+uses **672x672**, which is also valid; 720 is valid too. No saved model config or
+evaluation default is changed. Hartley's original standalone CLI constructor is
+not the supported A1 verification path; use the checkpoint-aware API above.
+
+From `Breadboard-Classifier`:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 environments/cv/.venv/bin/python -m pytest \
+  -p no:cacheprovider -o addopts= tests/ -q
+PYTHONDONTWRITEBYTECODE=1 environments/cv/.venv/bin/python -m unittest discover \
+  -s ../vision-experiments/scripts -p test_evaluate_exact_holes.py -v
+environments/cv/.venv/bin/ruff check environments/cv/verify.py
+environments/cv/.venv/bin/ruff format --check environments/cv/verify.py
+```
+
+Verification on 2026-11-22: a fresh locked environment installed successfully;
+dependency checks and all 78 locked registry versions passed. The sample
+`rp170-expanded-norm-x/images/val/20260712_131045.jpg` produced four raw poses,
+three mapped components, and a successful Netlist JSON round-trip at 696x696.
+Hartley's existing `run()` also succeeded with `input_space='canonical'`,
+`model_space='canonical'`, `model_type='rf-detr'`, `threshold=0.5`, and
+`shape=(696,696)`; its annotated PNG and Netlist JSON were written only to a
+temporary directory and removed afterward. No inference rewrite was needed.
+The Classifier suite passed (425 passed, 58 skipped); all 24 existing exact-hole
+tests passed. Skips require missing photo/hardware fixtures and do not validate
+real-photo rectification. RF-DETR/PyTorch emit upstream deprecation and
+unoptimized-inference warnings; the smoke check still completes successfully.
+
+The pre-existing full `.claude/verify.sh` gate also requires a separately
+installed `pyright`, which is not part of A1. Do not treat the checks above as a
+claim that its type-check stage ran. This setup establishes environment
+compatibility and a sample inference, not model accuracy or A2 functionality.
+
+## Model and dataset registry (A2)
+
+The packaged `breadboard/registry.json` is the version-1 registry;
+`breadboard/registry.py` provides a standard-library-only API. It never loads
+models, runs inference/evaluation, downloads files, or alters assets.
+A1's environment and lockfile are unchanged.
+
+| Identifier | Registered assets | Verified inventory |
+|---|---|---|
+| `rf-detr-resistor-synth10kv0-rp170` | Existing RF-DETR checkpoint | A1 CPU inference at 696x696; canonical input is 1024x340 |
+| `rp170-canonical` | `rp170-expanded-norm-x.zip` (images and labels) | 684 images: 529 train, 155 val; 3,094 two-endpoint resistor labels |
+| `external-resistors-67` | `normalized resistor dataset 2.zip` and `resistor_annotations.json` | 67 unsplit images, one resistor each, 134 endpoints with null hole IDs |
+
+All images were inspected as 1024x340. All four files' SHA256 values were checked
+on 2026-11-22. The manifest distinguishes inspected facts, documented claims, and
+unknowns in each entry's `verification` and `provenance` fields. Those records are
+historical evidence; current availability/checksums are checked separately.
+
+Neither dataset has independently verified physical-build splits or exact-hole
+labels. RP170's 170 configurations are a documented claim, not verified grouping.
+The external audit's 13 groups are inferred from endpoint proximity; the source
+and method are recorded, but per-image group assignments are not embedded.
+The external collection is called `unsplit`, not a verified held-out test split.
+Other checkpoints have not been registered because their assets/metadata have
+not been verified locally.
+
+### Local asset paths
+
+Asset records contain `root`, relative POSIX `path`, `filename`, and `sha256`.
+The root is a logical name, not a hard-coded user directory. Files can live
+anywhere outside the repository. No root is assumed by default.
+
+From `Breadboard-Classifier`, copy and edit the example:
+
+```bash
+cp environments/cv/assets.example.json environments/cv/assets.local.json
+# Edit "experiments" and "external" to your existing local asset directories.
+export BREADBOARD_ASSET_CONFIG="$PWD/environments/cv/assets.local.json"
+```
+
+`assets.local.json` is gitignored. The configuration is
+`{"roots": {"experiments": "/path/to/vision-experiments", "external": "/path/to/files"}}`.
+The external directory contains both its image ZIP and annotation JSON.
+Relative root paths resolve against the config file's directory; `~` is supported.
+Alternatively pass `Registry(config=...)` or
+`Registry(roots={"experiments": Path(...), "external": Path(...)})`.
+Explicit roots override config entries and resolve relative to the current
+working directory. An explicit config filename overrides the environment variable.
+
+### API and validation
+
+`Registry()` validates required metadata on load, without requiring local assets.
+It accepts `manifest=...` for another manifest. The API includes:
+
+- `list_models()`, `list_datasets()`: sorted identifiers.
+- `get_model(id)`, `get_dataset(id)`: independent copies of entry dictionaries.
+- `check_assets("model" | "dataset", id, checksum=True)`: one `AssetCheck` per
+  required file, with `asset`, `path`, `status`, `detail`, and `ok`.
+- `compatibility(model_id, dataset_id)`: a list of incompatibility messages;
+  an empty list means the metadata is compatible for direct use.
+
+Unknown IDs raise `KeyError`; invalid metadata/configuration raises
+`RegistryError` with field context. File checks distinguish `unconfigured`,
+`missing`, `unreadable`, `checksum_mismatch`, and `verified`. Passing
+`checksum=False` reports `present` without claiming checksum verification.
+All declared files are required, including separate annotation files.
+
+Validate the existing local files with A1's interpreter:
+
+```bash
+environments/cv/.venv/bin/python -B - <<'PY'
+from breadboard.registry import Registry
+
+registry = Registry()
+failed = False
+for kind, ids in (("model", registry.list_models()),
+                  ("dataset", registry.list_datasets())):
+    for identifier in ids:
+        for check in registry.check_assets(kind, identifier):
+            print(kind, identifier, check.asset, check.status, check.detail)
+            failed |= not check.ok
+for dataset in registry.list_datasets():
+    errors = registry.compatibility("rf-detr-resistor-synth10kv0-rp170", dataset)
+    print(dataset, errors or "metadata compatible")
+    failed |= bool(errors)
+raise SystemExit(1 if failed else 0)
+PY
+```
+
+Compatibility requires equal component-class sets and matching keypoint schema
+identifiers/names. Endpoint ordering may differ only when both entries explicitly
+declare interchangeability: RP170/model x-order and external annotation-order are
+compatible for unordered resistor pairs. Unknown coordinate spaces/orderings and
+unknown canonical dimensions are not silently accepted. Known image dimensions
+must match. Square model inference resolution is separate from image coordinates.
+
+Compatibility does **not** check file presence, annotation-parser support, physical
+split independence, exact-hole ground truth, or runtime/model accuracy. Call asset
+checks separately. A3 must select the appropriate existing reader and preserve
+these distinctions; A2 performs no conversion, filtering, rectification, or resizing.
+
+### Adding an entry
+
+Edit the `models` or `datasets` array in `breadboard/registry.json`, use a new
+lowercase identifier, and compute SHA256 from the actual local file
+(`sha256sum /path/to/file`). Register images and annotations separately when
+they are separate files. Add a root to your local configuration if needed.
+
+Required metadata (validated by `validate_manifest()`):
+
+| Entry | Required fields |
+|---|---|
+| All | `id`, `assets`, `classes`, `keypoints` (schema, names, definitions, ordering, interchangeable), `input_space`, `image_size_wh`, `provenance` (description/references), `verification` (status/verified/documented/unknown lists), `limitations` |
+| Model | `architecture`; a `checkpoint` asset; `inference` with resolution_hw, resolution_multiple, device, confidence_threshold, loader |
+| Dataset | An `images` asset; annotation_format, annotation_asset, image_count, splits, physical_splits_verified, exact_hole_labels (status/details), grouping (status, independently_verified, method, source, limitations) |
+
+`splits` maps names to image counts that sum to `image_count`. Use `unsplit`
+when no split assignment exists. Each registered entry currently uses one
+keypoint schema shared by its classes. Use `unknown` for unknown coordinate
+space/ordering, `null` for unknown image dimensions or grouping count, and
+explain unknowns instead of inventing information. Hashes are always required;
+an unverified filename alone is insufficient to register another checkpoint.
+
+Optional descriptive fields include verification date, annotation layout/counts,
+grouping count, saved resolution, runtime versions, inference settings, and notes.
+Additional descriptive keys are retained but are not interpreted by the validator.
+Verification status may be `runtime_verified`, `asset_verified`, `documented`,
+or `unavailable`; it does not override current file checks.
+
+Tests use tiny temporary files, not real datasets/checkpoints:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 environments/cv/.venv/bin/python -m pytest \
+  -p no:cacheprovider -o addopts= tests/test_registry.py -q
+```
+
+A2 verification on 2026-11-22: all four real asset checksums matched; both
+registered datasets passed metadata compatibility with the registered model.
+All 59 registry fixture tests passed; the full suite passed with 484 passed and
+58 fixture-dependent skips. Ruff lint/format, A1 lock consistency, dependency
+checks, and wheel packaging checks passed. The wheel includes the registry
+module/JSON and no model or dataset binaries. No inference was run for A2.
+
+## Unified inference (A3)
+
+`python -m breadboard infer` and
+`breadboard.inference.run_inference()` use A1's environment and A2's registry.
+The supported backend is the registered canonical RF-DETR resistor checkpoint.
+Hartley's existing `keypoints_to_components`, `draw_keypoints`, and
+`draw_components` helpers are imported unchanged from its checkout. Classifier's
+`load_photo` and `rectify` handle photographs. A3 replaces the old script's
+batch/output handling because it skipped rejected images and did not save raw
+predictions; it does not replace mapping, normalization, or evaluation algorithms.
+
+### CLI
+
+Run from `Breadboard-Classifier`, with A2 asset roots configured as above:
+
+```bash
+# Raw photo: normalize, infer, map predicted holes, save Netlist and images.
+environments/cv/.venv/bin/python -B -m breadboard infer \
+  ../resistor-pose-inference/examples/_MG_8272.JPG \
+  --model rf-detr-resistor-synth10kv0-rp170 \
+  --assets-config environments/cv/assets.local.json \
+  --input-space raw --visualize --circuit-json -o out/my-first-run
+
+# Already-normalized images: one or more files and/or directories.
+environments/cv/.venv/bin/python -B -m breadboard infer \
+  /path/to/canonical-images /path/to/another-image.jpg \
+  --model rf-detr-resistor-synth10kv0-rp170 \
+  --input-space canonical --confidence 0.35 --resolution 672 \
+  --visualize --circuit-json -o out/my-second-run
+```
+
+Omit `--assets-config` when `BREADBOARD_ASSET_CONFIG` is set. Hartley helpers
+default to the sibling `resistor-pose-inference` checkout; override with
+`--hartley-dir` or `BREADBOARD_HARTLEY_DIR`. They are needed only for
+visualization/hole conversion; raw-prediction-only runs do not require them.
+No YOLO dependency or implementation is added.
+
+Defaults come from the registered model: confidence 0.5, resolution 696x696,
+CPU, two threads, seed 470. Overrides must be finite confidence in [0,1] and a
+positive square resolution divisible by 24. **704 is rejected**, never silently
+rounded. Other structurally supported sizes are recorded as differing from the
+registry's validated resolution; passing validation is not an accuracy guarantee.
+The loaded checkpoint's class/keypoint count and resolution divisor are also
+checked against the registry.
+
+Input space defaults to `raw`; mark already-normalized images `canonical`.
+Canonical inputs must match the registry's 1024x340 size and bypass rectification.
+Raw inputs must pass the existing rectifier's `ok` checks. Raw inference needs the
+existing corner-model ONNX under `BREADBOARD_MODEL_DIR` or Classifier's
+`data/models/`; an absent file is reported without downloading it.
+
+Directories expand one level in sorted order. Explicit input order is retained.
+Every child gets a result, including unreadable/non-image files and subdirectories;
+an empty directory gets an invalid-input result. Repeated paths are separate
+requests with unique run-local image IDs. All entries in a run use one input-space
+setting; use separate runs for mixed raw/canonical inputs.
+
+Exit codes: **0** all images succeeded; **1** one or more recorded runtime/image
+failures; **2** invalid setup/configuration or an output filesystem error.
+Every existing output directory, even an empty one, is refused. There is no
+overwrite/resume switch. Use `out/` (gitignored) or an external directory.
+
+### Python API
+
+```python
+from breadboard.inference import run_inference
+from breadboard.registry import Registry
+
+report = run_inference(
+    "rf-detr-resistor-synth10kv0-rp170",
+    inputs=["/path/to/photo.jpg"],       # or a single path/directory
+    output_dir="out/new-api-run",
+    input_space="raw",
+    confidence=0.5,
+    resolution=696,
+    visualize=True,
+    circuit_json=True,
+    registry=Registry(config="environments/cv/assets.local.json"),
+    hartley_dir="../resistor-pose-inference",
+)
+print(report["status"], report["summary"])
+```
+
+The model is loaded once per run through A1's
+`RFDETRKeypointPreview.from_checkpoint(..., device="cpu")`, under Torch inference
+mode. Its seed and the normalizer's OpenCV seed are explicit. The return value is
+the same JSON-compatible dictionary saved as `run.json`. Setup failures raise
+`InferenceError`, `RegistryError`, `KeyError`, or filesystem errors before a
+usable run; runtime initialization and per-image errors are recorded. The API
+does not make existing output files writable or remove failed runs.
+
+### Outputs and coordinate conventions
+
+```text
+new-api-run/
+  run.json
+  images/
+    000000/
+      raw.json
+      processed.json     # with --visualize or --circuit-json
+      netlist.json       # with --circuit-json
+      annotated.png      # with --visualize
+      holes.png          # with --visualize
+```
+
+`run.json` contains the model ID and metadata snapshot, checkpoint path/hash,
+effective settings, input paths/hashes, runtime versions, output links, normalization
+results/homography, per-image statuses, and counts. Progress is saved after each
+image by atomically replacing this run's own manifest. A forcibly interrupted run
+may remain `running` with pending entries; that is not a completed result.
+
+`raw.json` stores every returned detection **after the model confidence threshold,
+before snapping or deduplication**, in its original prediction order. For example
+(abbreviated/rounded from the local canonical smoke run):
+
+```json
+{
+  "schema_version": 1,
+  "image_id": "000000",
+  "coordinate_space": "canonical",
+  "image_size_wh": [1024, 340],
+  "detections": [{
+    "id": "detection-0000",
+    "class_id": 0,
+    "component_class": "resistor",
+    "confidence": 0.864711,
+    "bbox_xyxy": [823.278, 110.376, 972.739, 230.207],
+    "keypoints_xy": [[825.506, 114.857], [934.706, 226.341]]
+  }]
+}
+```
+
+Bounding boxes are null when unavailable; empty detections are a valid success.
+Pixel coordinates are **1024x340 canonical pixels, not 696x696 inference pixels**.
+For raw photos, input dimensions refer to EXIF-transposed RGB, and the recorded
+`photo_to_canonical` matrix maps that frame to canonical pixels. Visualizations
+use the canonical image. A3 does not project predictions back onto the original
+photo or fabricate keypoint confidences.
+
+`processed.json` contains existing Component dictionaries, explicitly labeled
+`is_ground_truth: false` and `partial: true`. Hartley's nearest-hole snapping and
+highest-confidence unordered-hole-pair deduplication are unchanged.
+`netlist.json` uses the existing Classifier schema and a name beginning
+`Predicted partial resistor netlist`; it loads with `Netlist.from_json()`.
+It contains only predicted resistors, not a verified or complete circuit.
+
+Image statuses include `success`, `invalid_input`, `normalization_failed`,
+`normalization_rejected`, `normalization_error`, `inference_error`,
+`postprocessing_error`, `visualization_error`, `output_error`, and
+`initialization_error`. Errors carry messages. Raw predictions are saved before
+postprocessing, so mapping/drawing failures retain their raw JSON and output links.
+
+### Verification and A4 boundary
+
+Routine tests mock model execution and use tiny images/files:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 environments/cv/.venv/bin/python -m pytest \
+  -p no:cacheprovider -o addopts= tests/test_inference.py tests/test_registry.py -q
+```
+
+On 2026-11-22, real CLI verification used the existing checkpoint with network
+access disabled: two local canonical RP170 images succeeded (four poses and three
+mapped components each), and an intentionally missing third image was reported
+while the batch completed. Hartley's raw `_MG_8272.JPG` passed normalization and
+inference (six poses, five mapped components). Both runs generated annotated/holes
+PNGs and Classifier-compatible Netlist JSON under gitignored `out/a3-*-smoke/`.
+The raw-photo overlay was visually inspected. All 42 A3 unit tests and 59 A2
+registry tests passed; the full Classifier suite passed with 526 passed and
+58 fixture-dependent skips. All 24 existing exact-hole tests and A1's checkpoint
+smoke check passed again. Ruff lint/format, Git whitespace, A1 lock consistency,
+and dependency checks passed. The separate pyright gate remains unrun because
+pyright is not installed; no type-check success is claimed.
+
+For later evaluation, use `raw.json` for unsnapped predictions and keep failed
+inputs in coverage accounting. Processed hole predictions are never ground truth.
+Object confidence remains the existing helper's per-pin confidence; nearest-hole
+snapping still has no distance rejection. No evaluation metrics, split rules,
+accuracy claims, or A4 functionality are added. Only this RF-DETR backend and
+canonical model frame are implemented; GPU/YOLO/raw-space models are unsupported.
+The backend loader is a single function boundary for later supported adapters.
+
 ## Try it
 
 The example circuits live in `examples/`. The BasicBoard ones are built from its **measured**
