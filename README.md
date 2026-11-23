@@ -1119,9 +1119,16 @@ python -m breadboard menu
 python -m breadboard menu --assets-config /path/to/assets.local.json --runs-root out/
 ```
 
-Choose a number from **1–8**; **0** exits. Enter **q** or **cancel** at any prompt
-to return to the main menu. Ctrl-C cancels the current operation; Ctrl-D exits.
-Enter accepts a displayed default. Confirmation defaults to **no**. Enter paths
+Choose a number from **1–9**; **0** exits from the main menu. In pickers, **0**
+selects the custom-path alternative. **b** backs out of a picker; **q** or **cancel**
+at any prompt returns to the main menu. Pickers display 12 entries per page:
+**n/p** changes pages, **/text** filters, and **/** clears the filter. Original
+entry numbers remain stable while filtering. Multi-image selections accept
+comma-separated numbers or inclusive ranges such as `1,3-5`.
+
+Ctrl-C cancels the current operation; Ctrl-D exits.
+Enter accepts the default shown in brackets, including a sole available choice and
+the suggested new output directory. Confirmation defaults to **no**. Enter paths
 directly, without shell quotes; spaces and `~` are supported. Interrupted operations
 may leave partial output; inspect it with option 7 and choose a new directory when
 retrying. Existing output directories, including empty directories, are refused.
@@ -1130,15 +1137,23 @@ retrying. Existing output directories, including empty directories, are refused.
 |---|---|
 | 1. Models | A2 metadata, architecture/classes, recorded verification and local checkpoint presence; select an entry to inspect full metadata. |
 | 2. Datasets | A2 image counts, splits, annotation formats and asset presence; select an entry for provenance and limitations. |
-| 3. Inference | A3 `run_inference`; select a model, image/directory, raw/canonical frame, confidence, resolution, new output directory and optional images/partial Netlist JSON. |
+| 3. Inference | A3 `run_inference`; select inputs and accept recommended settings or customize confidence, resolution and optional outputs. |
 | 4. Evaluation | A5 discovery, A2 compatibility and A4a `evaluate_run`; choose saved inference, compatible dataset/split, pixel tolerances, confidence and matching policy. |
 | 5. Errors | A4b `analyze_evaluation`; select saved evaluation, overlay count and output directory. |
-| 6. Comparison | A5 `compare_evaluations`; select two or more evaluation numbers separated by commas; the first is the baseline. |
+| 6. Comparison | A5 `compare_evaluations`; select a baseline, then one or more compatible evaluations. |
 | 7. Previous runs | A5 `discover_runs`; show identity, execution/record status, coverage and metrics, then inspect a selected record. |
 | 8. Environment | Run the existing A1 verifier with the current Python interpreter in an isolated subprocess. |
+| 9. Guided Model Evaluation | Select registered images once, then run A3 inference, A4a evaluation and A4b error analysis after one confirmation. |
 
-Asset operations use `--assets-config` or `BREADBOARD_ASSET_CONFIG`; if neither is
-set the menu asks for a config. Enter leaves it unset for metadata-only browsing.
+The menu selects asset configuration in this order: `--assets-config`,
+`BREADBOARD_ASSET_CONFIG`, then `environments/cv/assets.local.json` in the
+Classifier checkout when that file exists. The automatic path is relative to
+the package's checkout, not the current working directory. This machine-local
+file is gitignored; copy/edit `assets.example.json` once using the A2 instructions.
+With that file present, `python -m breadboard menu` uses it throughout the session
+without asking for its path. If no configuration is available, the menu asks;
+Enter leaves it unset for metadata-only browsing. Direct CLI commands retain
+their existing explicit flag/environment-variable behavior.
 Missing/unconfigured files are explained and not downloaded. Presence in a listing
 does **not** mean a current checksum check passed; execution APIs retain their
 existing checksum validation. Hartley's and the evaluation-helper repositories use
@@ -1146,22 +1161,90 @@ the existing sibling defaults or `BREADBOARD_HARTLEY_DIR` and
 `BREADBOARD_EXPERIMENTS_DIR`. Raw inference still needs the existing normalizer
 checkpoint (`BREADBOARD_MODEL_DIR` when relocated).
 
-Example workflow: choose **3**, select the registered RF-DETR model, enter a sample
-image path, and select **canonical** only for an already normalized 1024×340 image.
-Accept the validated **696** inference resolution and **0.5** confidence, select a
-new output directory and optional outputs, then review and confirm the configuration.
-Hole assignments and Netlist JSON are predictions, not verified physical-hole labels.
+Example guided workflow: choose **3**, select RF-DETR, then **Registered dataset
+images**, **RP170**, and **val**. Choose one image, a small deterministic sample
+(first N sorted filenames), specific images, or the entire split. Image choices
+are paginated/filterable; the external 67-image archive is also supported.
+Registered inputs use their recorded canonical coordinate frame automatically.
+Accept **Use recommended settings** (confidence 0.5, resolution 696, annotated
+images on, circuit JSON off), accept the suggested output directory with Enter,
+then review the displayed image count and confirm. **Customize settings** preserves
+all existing menu controls. Selecting an entire
+split does not start inference until that final confirmation. Hole assignments
+and Netlist JSON remain predictions, not verified physical-hole labels.
 
-Next choose **4**, search the output root, select that saved inference run, select
-RP170 and its applicable split, and explicitly review matching and endpoint
-tolerances (the menu suggests 8 pixels), deduplication and confidence. The menu
-prints aggregate metrics, coverage and limitations. It never infers a dataset split
-from the photograph. Choose **5** to inspect that evaluation or **6** to compare
-compatible saved evaluations. Same-checkpoint comparisons with different inference
-settings are allowed; A5 still rejects incompatible scoring or image populations.
+The menu verifies registered assets and reuses A4a's existing dataset reader to
+build the image catalog; it never calls scoring to select images. Catalog loading
+reads the split's images and annotations, so it can take a moment even for a small
+selection. Entries with image/annotation validation problems cannot be selected.
+Only the selected image bytes are copied **after confirmation**, to the new sibling
+directory `<run-name>-inputs/`. Its `selection.json` records dataset ID, split,
+archive path/hash, selected member names and image hashes. Copies remain available
+for replay/inspection; A3 records those paths in its existing manifest. The original
+ZIP is never changed. Unsafe member paths, symlinks and image members larger than
+64 MiB are refused. Preserve that input directory with the run. A canceled prompt
+creates no copies; a failed execution may retain partial inputs for inspection.
+
+Alternatively choose **Discovered local images**: the picker offers images and
+immediate-image batches from the example folders and the last valid selected
+image directory, plus a custom path. Local directory input includes only supported
+image files (no recursion); the menu states that other files/subfolders are excluded.
+ZIP files must use the registered-dataset option, not a raw image or run path.
+Raw/canonical selection is explicit for local photographs.
+
+The default runs/output root is the Classifier checkout's `out/`, independent of
+the launch directory; `--runs-root` overrides it. Outputs have unique suggested names
+and never overwrite existing directories. Saved-run pickers automatically search
+that root, filter the required run type, show status/model/dataset/coverage and
+prioritize runs just created in this session. A custom search directory must be an
+existing directory; a ZIP/JSON file is rejected before discovery. Valid search
+choices are remembered separately and never change the output root. Invalid paths
+do not become session defaults.
+
+Next choose **4** and select saved inference. The menu checks registered splits
+against actual input names/byte hashes, annotation validity and A4a's run/raw
+prediction validators. Only splits with usable corresponding predictions are
+offered, with explicit evaluated/total coverage. Verified selection provenance
+prefers the original dataset/split; it is only a hint and cannot override failed
+image checks. No correspondence means an explanation rather than a misleading
+schema-only choice. This preview reads registered archives but never runs inference
+or scoring. Raw-photo annotation correspondence remains unsupported by A4a.
+
+Accept recommended evaluation settings in one choice: match distance, endpoint
+tolerance and duplicate tolerance of 8 pixels; the saved confidence floor; and
+gated maximum-cardinality matching. Customize retains every existing menu
+parameter, including the explicitly named historical policy. Metrics, coverage
+and limitations are displayed after execution.
+
+Choose **5** to inspect an evaluation or **6** to compare results. After baseline
+selection, A5's existing validation/compatibility decisions filter alternatives
+and explain exclusions. Summaries include model, dataset/split, inference confidence
+and resolution, evaluation confidence/policy/tolerances, and coverage. Same-checkpoint
+comparisons with different inference settings remain allowed; incompatible scoring
+or image populations remain rejected. Runs whose directory names suggest smoke
+tests or verification are labeled **likely test/verification (name-based)** and
+sorted after ordinary experiments (except the most recent session run). This is a
+naming hint, not verified provenance; no records are hidden or changed.
 Malformed/incomplete records remain inspectable in **7**; execution selection
 refuses them. A well-formed partial evaluation remains usable with its coverage
 limitations.
+
+For an end-to-end workflow choose **9**. Select a model, registered dataset and split
+(validation is the displayed default when present), then one image, a small sample,
+specific images or the entire split. Small sample is the default; an entire split
+always requires deliberate selection and final confirmation. Accept one summary of
+inference/evaluation settings and up to 20 error overlays, or customize them. Accept
+the new output directory and confirm once to execute all three existing APIs.
+
+The resulting directory contains `workflow.json` plus standard `inference/`,
+`evaluation/` and `analysis/` outputs, including `analysis/report.html`. Selected
+archive images and provenance remain in `inference-inputs/`. The workflow manifest
+records settings and each stage's status, output location and any failure.
+Failures/interruption stop later stages and preserve completed outputs; those outputs
+can be selected independently with options 4 or 5. An inference stage with no raw
+predictions cannot continue. A small sample correctly produces **partial** evaluation
+coverage against the whole registered split; its metrics describe only evaluated
+images. Outputs are exclusive and never overwritten. Retry into a new directory.
 
 Option **8** defaults to lightweight checks: Python/platform, locked distribution
 versions, module imports, local repository access and asset presence. It does not
@@ -1192,11 +1275,11 @@ python -m breadboard evaluate --run out/sample-inference --dataset rp170-canonic
 python -m breadboard analyze --evaluation out/sample-evaluation --output out/sample-analysis
 python -m breadboard compare --evaluations out/eval-a out/eval-b --output out/comparison
 python -m breadboard runs list --root out/ --json
-python -m pytest tests/test_menu.py -o addopts= -q
+python -m pytest tests/test_menu.py tests/test_menu_guided.py tests/test_menu_refinement.py -o addopts= -q
 ```
 
-The Python entry point is `breadboard.menu.run_menu(assets_config=None, runs_root="out")`.
-The menu adds no dependencies, scoring logic or independent run metadata. A1's only
+The Python entry point is `breadboard.menu.run_menu(assets_config=None, runs_root=None)`.
+The menu adds no dependencies or scoring logic; ZIP selections add only input provenance. A1's only
 behavior extension is `--lightweight` and display of relevant dependency versions;
 the default verifier still performs its full check. Advanced relocation flags
 (e.g. an A4b image-archive override or an A4a annotation override) remain available
@@ -1225,6 +1308,85 @@ external-asset root. Generated reports remain ignored by Git.
 Before handoff, review/commit the feature-branch changes, configure each developer's
 local asset roots and run the documented verifier on that machine. No dependencies,
 checkpoints or datasets were installed, downloaded or changed for A6.
+
+### A6.1 guided-menu verification
+
+The guided picker and ZIP adapter are menu-only modules:
+`breadboard/_menu_picker.py` and `breadboard/_menu_sources.py`. Inference, dataset
+registry validation, evaluation/matching, analysis and comparison algorithms are
+unchanged. Direct noninteractive command flags/defaults are unchanged; only the
+menu's default runs root now resolves to the checkout.
+
+Verification on 2026-11-23: **74 focused menu tests passed**; the complete suite,
+including all six available opt-in saved-artifact checks, passed **743 tests with
+58 unavailable photo/hardware-fixture skips**. Repository lint, formatting and
+whitespace checks passed. Pyright remains unavailable. Tests cover both registered
+ZIP formats, selected-byte copying and provenance, checksum changes, missing assets,
+annotation problems, unsafe member paths, numbered/custom selections, filtering,
+pagination, back/cancel, session defaults, output protection and direct CLI
+compatibility.
+
+A real terminal session used only numbered choices, default settings and explicit
+execution confirmations after launching with a fresh `--runs-root`. It selected a
+two-image RP170 validation sample directly from the registered ZIP, inferred at
+0.5 confidence, evaluated it, generated two analysis overlays, repeated inference
+at 0.65, evaluated that run and compared both evaluations. Both runs succeeded;
+each evaluation explicitly covered **2/155** images (TP=6, FP=0, FN=0). The
+comparison reported zero differences; this is a functional smoke check, not an
+independence or generalization claim. The external ZIP catalog also verified
+all 67 images and annotations. All four registered asset checksums still match;
+seven underlying business-module hashes are unchanged.
+
+The [guided comparison report](out/a61-guided-smoke-20261123/comparison-20261123T192935309108Z/comparison.html)
+and `out/a61-guided-smoke-20261123/verification.json` are ignored local evidence.
+Selected image copies and `selection.json` remain beside the fresh runs.
+
+To repeat manually with your configured assets: launch `python -m breadboard menu`;
+choose **3 → RF-DETR → Registered dataset images → RP170 → val → Small sample**.
+Choose a small count, accept inference defaults and the numbered suggested output,
+then confirm. Use **4** to select that discovered inference and the same dataset/split,
+**5** to analyze its evaluation, and **6** after creating a second compatible evaluation.
+No image/run path or manual ZIP extraction is needed for this workflow. Use **0**
+inside a picker for custom paths, or **b/q** to back out/cancel.
+
+
+### A6.2 usability verification
+
+A6.2 keeps context previews and orchestration in menu-only modules:
+`_menu_context.py` reuses A4a validation and A5 compatibility; `_menu_workflow.py`
+calls the existing inference, evaluation and analysis APIs. Defaults and grouped
+settings are in `menu.py` and `_menu_picker.py`. All seven underlying inference,
+registry, evaluation/scoring, analysis, comparison and run-discovery modules are
+byte-for-byte unchanged from the start of A6.2.
+
+Verification on 2026-11-23: **106 focused menu tests passed** and the complete suite
+with local-artifact checks enabled passed **775 tests, 58 unavailable photo/hardware
+fixture skips**. Lint, formatting, whitespace, all direct command help screens and
+noninteractive-menu rejection passed. Pyright is unavailable; type checking was
+not performed. New tests cover displayed defaults, actual image correspondence,
+stale provenance, invalid predictions/annotations, A5 compatibility, grouped settings,
+canceled confirmation and failed/interrupted stages retaining completed outputs.
+
+A real terminal session completed option **9** using Enter for displayed defaults,
+RP170 validation and a two-image sample: inference complete, evaluation **partial
+2/155**, analysis complete with two overlays. TP=6, FP=0, FN=0; mean matched endpoint
+error=0.784 px, both endpoints within 8 px for all six matches. This is a functional
+sample, not a full-dataset accuracy result. Option **4** correctly offered only
+RP170 validation with recorded-source preference and matched-image coverage; external
+and training images were excluded. Option **6** compared that repeated evaluation
+with the guided evaluation and correctly warned that both reuse source inference.
+All four registered asset checksums still match.
+
+The [A6.2 error report](out/a62-guided-smoke-20261123/guided-evaluation-20261123T195621218914Z/analysis/report.html),
+[comparison report](out/a62-guided-smoke-20261123/comparison-20261123T195921698578Z/comparison.html)
+and `out/a62-guided-smoke-20261123/verification.json` are ignored local evidence.
+
+To repeat: launch `python -m breadboard menu`, choose **9**, accept the sole model,
+choose **RP170**, accept **val**, accept **Small sample**, enter **2**, accept
+recommended settings and the suggested output, then type **y** to execute.
+Use **4** to reevaluate saved predictions, **5** to inspect errors, or **6** to pick
+a baseline and compatible alternatives. Use **Customize settings** for technical
+parameters; **b/q** back out/cancel and **0** offers custom paths where applicable.
 
 ## Final toolkit acceptance and Git handoff
 

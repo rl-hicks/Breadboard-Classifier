@@ -17,6 +17,13 @@ from breadboard.registry import DEFAULT_MANIFEST
 MODEL = "rf-detr-resistor-synth10kv0-rp170"
 
 
+@pytest.fixture(autouse=True)
+def isolate_local_asset_config(monkeypatch, tmp_path):
+    # Routine tests must not inherit the developer's real asset configuration.
+    monkeypatch.delenv("BREADBOARD_ASSET_CONFIG", raising=False)
+    monkeypatch.setattr(menu, "LOCAL_ASSET_CONFIG", tmp_path / "absent-assets.json")
+
+
 @pytest.fixture
 def config(tmp_path):
     data = json.loads(DEFAULT_MANIFEST.read_text())
@@ -39,7 +46,9 @@ def config(tmp_path):
 
 
 @pytest.fixture
-def interact(monkeypatch):
+def interact(monkeypatch, tmp_path):
+    monkeypatch.setattr(menu, "REPO", tmp_path)
+    (tmp_path / "out").mkdir(exist_ok=True)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
 
     def run(answers, **kwargs):
@@ -80,14 +89,40 @@ def records(monkeypatch, tmp_path):
             )
         )
     monkeypatch.setattr("breadboard.runs.discover_runs", lambda root: rows)
+    monkeypatch.setattr(
+        menu,
+        "evaluation_choices",
+        lambda *a: (
+            [
+                dict(
+                    dataset_id="rp170-canonical",
+                    split="val",
+                    covered=2,
+                    total=155,
+                    run_inputs=2,
+                    preferred=True,
+                    failures=[],
+                )
+            ],
+            [],
+        ),
+    )
+    monkeypatch.setattr(
+        menu,
+        "comparison_choices",
+        lambda baseline, candidates: (
+            [r for r in candidates if r["location"] != baseline["location"]],
+            [],
+        ),
+    )
     return rows
 
 
-@pytest.mark.parametrize("choice", ["", "9", "-1", "hello"])
+@pytest.mark.parametrize("choice", ["", "10", "-1", "hello"])
 def test_invalid_main_selection(interact, capsys, choice):
     assert interact([choice, "0"]) == 0
     text = capsys.readouterr().out
-    assert "Select an option from 0 to 8" in text
+    assert "Select an option from 0 to 9" in text
     assert "8. Verify Environment" in text
 
 
@@ -106,9 +141,9 @@ def test_browse_models_and_datasets(interact, config, capsys):
     assert interact(["1", "99", "1", "2", "2", "0"], assets_config=config) == 0
     text = capsys.readouterr().out
     assert "rf-detr" in text and "runtime_verified" in text
-    assert "images=67" in text and "splits=" in text
+    assert "67 images" in text and "splits=" in text
     assert "Checksum" not in text or "checksums" in text
-    assert "Presence only" in text and "ground_truth" not in text.lower()
+    assert "not a new checksum check" in text and "ground_truth" not in text.lower()
 
 
 def test_registry_config_prompt_and_recovery(interact, tmp_path, config, capsys):
@@ -141,31 +176,37 @@ def test_inference_settings(interact, monkeypatch, config, tmp_path, capsys, spa
     answers = [
         "3",
         "1",
+        "2",
+        "0",
         "",
+        "0",
         str(tmp_path / "missing"),
+        "0",
         str(source),
         space,
+        "2",
         "nan",
         "2",
         "0.7",
         "704",
         "696",
-        str(output),
         "yes",
         "y",
+        "0",
+        str(output),
         "y",
         "0",
     ]
     assert interact(answers, assets_config=config) == 0
     model, inputs, out, settings = calls[0]
-    assert (model, inputs, out) == (MODEL, source, output)
+    assert (model, inputs, out) == (MODEL, [source], output)
     assert settings["input_space"] == ("raw" if space == "1" else "canonical")
     assert settings["confidence"] == 0.7 and settings["resolution"] == 696
     assert settings["visualize"] and settings["circuit_json"]
     text = capsys.readouterr().out
     assert "Unsupported configuration" in text
     assert "not verified ground truth" in text
-    assert "Configuration:" in text and "succeeded" in text
+    assert "Review:" in text and "succeeded" in text
 
 
 def test_missing_assets_does_not_infer(interact, monkeypatch, tmp_path, capsys):
@@ -186,19 +227,21 @@ def test_output_protection_and_declined_inference(
     monkeypatch.setattr(
         "breadboard.inference.run_inference", lambda *a, **k: pytest.fail("declined")
     )
+    (tmp_path / "input.jpg").touch()
     assert (
         interact(
             [
                 "3",
                 "1",
+                "2",
+                "0",
                 str(tmp_path),
                 "2",
                 "",
-                "",
+                "0",
                 str(tmp_path),
+                "0",
                 str(output),
-                "n",
-                "n",
                 "n",
                 "0",
             ],
@@ -229,9 +272,8 @@ def test_evaluation_configuration(
     # Registry order: external then RP170; RP170 splits are train, val.
     answers = [
         "4",
-        "",
         "1",
-        "2",
+        "1",
         "2",
         "16",
         "20",
@@ -240,7 +282,8 @@ def test_evaluation_configuration(
         "0.1",
         "0.6",
         "invalid",
-        "legacy",
+        "2",
+        "0",
         str(tmp_path / "eval"),
         "y",
         "0",
@@ -264,10 +307,9 @@ def test_evaluation_configuration(
 
 def test_incompatible_dataset_filtered(interact, monkeypatch, config, records, capsys):
     monkeypatch.setattr(
-        "breadboard.registry.Registry.compatibility",
-        lambda *a: ["Coordinate spaces differ"],
+        menu, "evaluation_choices", lambda *a: ([], ["Coordinate spaces differ"])
     )
-    assert interact(["4", "", "1", "0"], assets_config=config) == 0
+    assert interact(["4", "1", "0"], assets_config=config) == 0
     assert "Coordinate spaces differ" in capsys.readouterr().out
 
 
@@ -284,7 +326,7 @@ def test_analysis_calls_existing_api(interact, monkeypatch, records, tmp_path, c
 
     monkeypatch.setattr("breadboard.analysis.analyze_evaluation", analyze)
     output = tmp_path / "analysis"
-    assert interact(["5", "", "1", "0", str(output), "y", "0"]) == 0
+    assert interact(["5", "1", "0", "0", str(output), "y", "0"]) == 0
     assert calls == [(records[1]["location"], output, {"max_overlays": 0})]
     assert "missing_image" in capsys.readouterr().out
 
@@ -307,7 +349,7 @@ def test_comparison_calls_a5(interact, monkeypatch, records, tmp_path, capsys, r
 
     monkeypatch.setattr("breadboard.comparison.compare_evaluations", compare)
     output = tmp_path / "comparison"
-    assert interact(["6", "", "1", "1,1", "1,2", str(output), "y", "0"]) == 0
+    assert interact(["6", "1", "1,1", "1", "0", str(output), "y", "0"]) == 0
     assert calls == [[r["location"] for r in records[1:]]]
     text = capsys.readouterr().out
     assert ("matching tolerance differs" if reject else "not independent runs") in text
@@ -318,7 +360,7 @@ def test_comparison_calls_a5(interact, monkeypatch, records, tmp_path, capsys, r
 def test_incomplete_runs_inspectable_not_executed(interact, records, capsys, status):
     records[1]["record_status"] = status
     records[1]["issues"] = ["Missing per_image.json"]
-    assert interact(["5", "", "1", "7", "", "2", "0"]) == 0
+    assert interact(["5", "1", "q", "7", "2", "0"]) == 0
     text = capsys.readouterr().out
     assert "Cannot use" in text and "Missing per_image.json" in text
     assert f'"record_status": "{status}"' in text
@@ -326,7 +368,7 @@ def test_incomplete_runs_inspectable_not_executed(interact, records, capsys, sta
 
 def test_empty_runs(interact, monkeypatch, capsys):
     monkeypatch.setattr("breadboard.runs.discover_runs", lambda root: [])
-    assert interact(["5", "", "0"]) == 0
+    assert interact(["5", "q", "0"]) == 0
     assert "No matching runs" in capsys.readouterr().out
 
 
@@ -346,7 +388,7 @@ def test_operation_error_no_traceback(
         raise error
 
     monkeypatch.setattr("breadboard.analysis.analyze_evaluation", analyze)
-    assert interact(["5", "", "1", "", str(tmp_path / "out"), "y", "0"]) == 0
+    assert interact(["5", "1", "", "0", str(tmp_path / "analysis-new"), "y", "0"]) == 0
     text = capsys.readouterr().out
     assert str(error) in text and "Traceback" not in text
 
@@ -360,9 +402,10 @@ def test_verification_subprocess(interact, monkeypatch, capsys, full):
         return SimpleNamespace(returncode=0, stdout="PASS: verifier", stderr="")
 
     monkeypatch.setattr(menu.subprocess, "run", run)
-    answers = ["8", "y" if full else "n", "", ""]
+    monkeypatch.setattr(menu._Menu, "directory", lambda self, label, paths: paths[0])
+    answers = ["8", "y" if full else "n"]
     if full:
-        answers += ["", "y"]
+        answers += ["1", "y"]
     assert interact([*answers, "0"]) == 0
     command, kwargs = calls[0]
     assert command[0] == sys.executable
@@ -373,7 +416,8 @@ def test_verification_subprocess(interact, monkeypatch, capsys, full):
 
 def test_decline_expensive_verification(interact, monkeypatch):
     monkeypatch.setattr(menu.subprocess, "run", lambda *a, **k: pytest.fail("declined"))
-    assert interact(["8", "y", "", "", "", "n", "0"]) == 0
+    monkeypatch.setattr(menu._Menu, "directory", lambda self, label, paths: paths[0])
+    assert interact(["8", "y", "1", "n", "0"]) == 0
 
 
 def test_verifier_failure_hides_traceback(interact, monkeypatch, capsys):
@@ -386,7 +430,8 @@ def test_verifier_failure_hides_traceback(interact, monkeypatch, capsys):
             stderr="Traceback\nRuntimeError: Missing checkpoint",
         ),
     )
-    assert interact(["8", "n", "", "", "0"]) == 0
+    monkeypatch.setattr(menu._Menu, "directory", lambda self, label, paths: paths[0])
+    assert interact(["8", "n", "0"]) == 0
     text = capsys.readouterr().out
     assert "Missing checkpoint" in text and "Traceback" not in text
 
@@ -468,3 +513,30 @@ def test_lightweight_verifier_never_loads_or_hashes(monkeypatch, tmp_path, capsy
     )
     verifier.main()
     assert "checksum/loading/inference NOT checked" in capsys.readouterr().out
+
+
+def test_local_config_automatically_used_for_both_lists(
+    interact, monkeypatch, config, tmp_path, capsys
+):
+    monkeypatch.setattr(menu, "LOCAL_ASSET_CONFIG", config)
+    monkeypatch.chdir(tmp_path)
+    assert interact(["1", "1", "2", "1", "0"]) == 0
+    text = capsys.readouterr().out
+    assert "Asset config path" not in text
+    assert "checkpoint: present" in text and "annotations: present" in text
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_config_override_precedes_local_file(monkeypatch, config, tmp_path, explicit):
+    monkeypatch.setattr(menu, "LOCAL_ASSET_CONFIG", config)
+    env_config = tmp_path / "environment.json"
+    env_config.write_text('{"roots":{}}')
+    monkeypatch.setenv("BREADBOARD_ASSET_CONFIG", str(env_config))
+    selected = tmp_path / "explicit.json" if explicit else None
+    instance = menu._Menu(selected, "out")
+    assert instance.assets_config == (selected if explicit else str(env_config))
+
+
+def test_missing_local_config_keeps_prompt(interact, capsys):
+    assert interact(["1", "", "q", "0"]) == 0
+    assert "Asset config path" in capsys.readouterr().out

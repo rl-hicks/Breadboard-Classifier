@@ -311,8 +311,8 @@ def main(argv: list[str] | None = None) -> int:
     menu.add_argument(
         "--runs-root",
         type=Path,
-        default=Path("out"),
-        help="initial run search/output root",
+        default=None,
+        help="run search/output root (default: checkout out/)",
     )
     menu.set_defaults(func=cmd_menu)
 
