@@ -58,6 +58,11 @@ def main() -> None:
         default=WORKSPACE / "vision-experiments",
     )
     parser.add_argument("--shape", type=int, default=696)
+    parser.add_argument(
+        "--lightweight",
+        action="store_true",
+        help="Check versions/imports/presence; do not hash/load weights or infer",
+    )
     args = parser.parse_args()
 
     require(sys.version_info[:2] == (3, 12), "Use CPython 3.12")
@@ -74,6 +79,8 @@ def main() -> None:
     for package in packages:
         actual = importlib.metadata.version(package["name"])
         require(actual == package["version"], f"{package['name']}: {actual} != lock")
+        if package["name"] in ("rfdetr", "torch", "torchvision", "supervision", "numpy"):
+            print(f"  {package['name']}: {actual}", flush=True)
     print(f"Locked distribution versions: {len(packages)} match", flush=True)
 
     for path in (
@@ -86,12 +93,14 @@ def main() -> None:
         (args.image or args.dataset).is_file(),
         f"Missing local sample asset: {args.image or args.dataset}",
     )
-    with args.checkpoint.open("rb") as checkpoint:
-        digest = hashlib.file_digest(checkpoint, "sha256").hexdigest()
-    require(
-        digest == CHECKPOINT_SHA256, "Checkpoint differs from the audited RF-DETR model"
-    )
-    print(f"Checkpoint SHA256: {digest}", flush=True)
+    if not args.lightweight:
+        with args.checkpoint.open("rb") as checkpoint:
+            digest = hashlib.file_digest(checkpoint, "sha256").hexdigest()
+        require(
+            digest == CHECKPOINT_SHA256,
+            "Checkpoint differs from the audited RF-DETR model",
+        )
+        print(f"Checkpoint SHA256: {digest}", flush=True)
 
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
@@ -135,6 +144,13 @@ def main() -> None:
     print(
         "Team Classifier, Hartley inference/helpers, evaluation imports: OK", flush=True
     )
+
+    if args.lightweight:
+        print(
+            "PASS: lightweight checks; local assets present; "
+            "checkpoint checksum/loading/inference NOT checked"
+        )
+        return
 
     import numpy as np
     import torch

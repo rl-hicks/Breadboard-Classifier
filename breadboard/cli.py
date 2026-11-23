@@ -292,6 +292,12 @@ def cmd_compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_menu(args: argparse.Namespace) -> int:
+    from breadboard.menu import run_menu
+
+    return run_menu(assets_config=args.assets_config, runs_root=args.runs_root)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -m breadboard",
@@ -299,6 +305,16 @@ def main(argv: list[str] | None = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
+
+    menu = sub.add_parser("menu", help="guided terminal menu for vision workflows")
+    menu.add_argument("--assets-config", type=Path, help="A2 local asset-root config")
+    menu.add_argument(
+        "--runs-root",
+        type=Path,
+        default=Path("out"),
+        help="initial run search/output root",
+    )
+    menu.set_defaults(func=cmd_menu)
 
     s = sub.add_parser("show", help="summarise a circuit file")
     s.add_argument("netlist")

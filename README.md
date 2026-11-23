@@ -1055,6 +1055,124 @@ A6 can consume the discovery records and structured compatibility decisions.
 Incomplete records, source execution status, and partial coverage remain separate
 concepts for presentation. A5 adds no interactive menu.
 
+## Interactive terminal menu (A6)
+
+Activate A1's environment and launch from the Classifier checkout:
+
+```bash
+source environments/cv/.venv/bin/activate
+python -m breadboard menu
+# Optional starting configuration (the same A2 JSON roots file used by infer/evaluate):
+python -m breadboard menu --assets-config /path/to/assets.local.json --runs-root out/
+```
+
+Choose a number from **1–8**; **0** exits. Enter **q** or **cancel** at any prompt
+to return to the main menu. Ctrl-C cancels the current operation; Ctrl-D exits.
+Enter accepts a displayed default. Confirmation defaults to **no**. Enter paths
+directly, without shell quotes; spaces and `~` are supported. Interrupted operations
+may leave partial output; inspect it with option 7 and choose a new directory when
+retrying. Existing output directories, including empty directories, are refused.
+
+| Option | Existing functionality used |
+|---|---|
+| 1. Models | A2 metadata, architecture/classes, recorded verification and local checkpoint presence; select an entry to inspect full metadata. |
+| 2. Datasets | A2 image counts, splits, annotation formats and asset presence; select an entry for provenance and limitations. |
+| 3. Inference | A3 `run_inference`; select a model, image/directory, raw/canonical frame, confidence, resolution, new output directory and optional images/partial Netlist JSON. |
+| 4. Evaluation | A5 discovery, A2 compatibility and A4a `evaluate_run`; choose saved inference, compatible dataset/split, pixel tolerances, confidence and matching policy. |
+| 5. Errors | A4b `analyze_evaluation`; select saved evaluation, overlay count and output directory. |
+| 6. Comparison | A5 `compare_evaluations`; select two or more evaluation numbers separated by commas; the first is the baseline. |
+| 7. Previous runs | A5 `discover_runs`; show identity, execution/record status, coverage and metrics, then inspect a selected record. |
+| 8. Environment | Run the existing A1 verifier with the current Python interpreter in an isolated subprocess. |
+
+Asset operations use `--assets-config` or `BREADBOARD_ASSET_CONFIG`; if neither is
+set the menu asks for a config. Enter leaves it unset for metadata-only browsing.
+Missing/unconfigured files are explained and not downloaded. Presence in a listing
+does **not** mean a current checksum check passed; execution APIs retain their
+existing checksum validation. Hartley's and the evaluation-helper repositories use
+the existing sibling defaults or `BREADBOARD_HARTLEY_DIR` and
+`BREADBOARD_EXPERIMENTS_DIR`. Raw inference still needs the existing normalizer
+checkpoint (`BREADBOARD_MODEL_DIR` when relocated).
+
+Example workflow: choose **3**, select the registered RF-DETR model, enter a sample
+image path, and select **canonical** only for an already normalized 1024×340 image.
+Accept the validated **696** inference resolution and **0.5** confidence, select a
+new output directory and optional outputs, then review and confirm the configuration.
+Hole assignments and Netlist JSON are predictions, not verified physical-hole labels.
+
+Next choose **4**, search the output root, select that saved inference run, select
+RP170 and its applicable split, and explicitly review matching and endpoint
+tolerances (the menu suggests 8 pixels), deduplication and confidence. The menu
+prints aggregate metrics, coverage and limitations. It never infers a dataset split
+from the photograph. Choose **5** to inspect that evaluation or **6** to compare
+compatible saved evaluations. Same-checkpoint comparisons with different inference
+settings are allowed; A5 still rejects incompatible scoring or image populations.
+Malformed/incomplete records remain inspectable in **7**; execution selection
+refuses them. A well-formed partial evaluation remains usable with its coverage
+limitations.
+
+Option **8** defaults to lightweight checks: Python/platform, locked distribution
+versions, module imports, local repository access and asset presence. It does not
+hash/load weights or run inference. Full verification requires a separate affirmative
+confirmation, then checks the existing checkpoint checksum, loads RF-DETR and runs
+one canonical sample. Both modes disable verifier network access and install nothing.
+The menu uses configured A2 checkpoint/RP170 paths when available, otherwise paths
+under the selected experiments repository. Full mode can use a canonical image
+instead of the RP170 sample. Import/asset failures are reported without a Python
+traceback; the direct verifier exposes full diagnostics:
+
+```bash
+python environments/cv/verify.py --lightweight
+python environments/cv/verify.py
+```
+
+The menu is an optional terminal layer. It requires terminal stdin and rejects
+piped/noninteractive usage with exit code 2. An invocation with no subcommand keeps
+the existing argparse behavior; it does not unexpectedly start prompting. Direct
+commands retain their existing flags and automation behavior:
+
+```bash
+python -m breadboard infer sample.png --model rf-detr-resistor-synth10kv0-rp170 \
+  --input-space canonical --output out/sample-inference --assets-config /path/to/assets.local.json
+python -m breadboard evaluate --run out/sample-inference --dataset rp170-canonical \
+  --split val --match-px 8 --endpoint-px 8 --output out/sample-evaluation \
+  --assets-config /path/to/assets.local.json
+python -m breadboard analyze --evaluation out/sample-evaluation --output out/sample-analysis
+python -m breadboard compare --evaluations out/eval-a out/eval-b --output out/comparison
+python -m breadboard runs list --root out/ --json
+python -m pytest tests/test_menu.py -o addopts= -q
+```
+
+The Python entry point is `breadboard.menu.run_menu(assets_config=None, runs_root="out")`.
+The menu adds no dependencies, scoring logic or independent run metadata. A1's only
+behavior extension is `--lightweight` and display of relevant dependency versions;
+the default verifier still performs its full check. Advanced relocation flags
+(e.g. an A4b image-archive override or an A4a annotation override) remain available
+through direct commands. Installed-package users need the full checkout for option
+8 because the environment verifier and lockfile live outside the Python package.
+RF-DETR resistor inference is the only supported model workflow. Exact physical-hole
+accuracy, independent physical-build splits and unavailable models are not claimed.
+
+A6 verification in the existing A1 environment: **34 focused menu tests passed**;
+the full suite passed **697 tests, 64 skipped** (the existing asset-dependent and
+opt-in checks). Lint, formatting and diff checks passed. Pyright was unavailable,
+so type checking remains unverified. Source hashes confirmed that all eight
+existing registry/inference/evaluation/scoring/analysis/report/comparison/discovery
+modules remained unchanged.
+
+A real WSL terminal session used option 5 on the existing RP170 evaluation and
+generated [this analysis report](out/a6-interactive-analysis/report.html) with two
+overlays. Its metrics and coverage match the source: 2/155 evaluated images,
+153 unevaluated images and one unmatched run input. Both option-8 modes passed;
+full verification matched 78 locked distributions, loaded the existing checkpoint
+at 696, produced four poses / three mapped components on the existing RP170
+sample, and passed the Netlist round trip. Model/dataset browsing also showed the
+configured RP170 assets and explicitly reported missing paths for the example
+external-asset root. Generated reports remain ignored by Git.
+
+Before handoff, review/commit the feature-branch changes, configure each developer's
+local asset roots and run the documented verifier on that machine. No dependencies,
+checkpoints or datasets were installed, downloaded or changed for A6.
+
 ## Try it
 
 The example circuits live in `examples/`. The BasicBoard ones are built from its **measured**
