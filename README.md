@@ -686,6 +686,193 @@ independence and exact-hole ground truth remain unverified. A4b may consume the
 saved match/unmatched records for failure analysis; visualization/reporting and
 A5 model comparison are not implemented here.
 
+## Error analysis and visualization (A4b)
+
+A4b reads A4a's saved `evaluation.json`, `per_image.json`, and `matches.json`.
+It does **not** load a model, rerun inference, rematch objects, change thresholds,
+or recalculate evaluation results. It checks identities, counts, coverage, and
+saved match errors before presenting the recorded outcomes.
+
+### Usage
+
+With A1's environment activated, from the repository root:
+
+~~~bash
+python -m breadboard analyze \
+  --evaluation out/a4a-rp170-verified \
+  --output out/analysis-rp170
+
+# Relocated assets or helpers:
+python -m breadboard analyze \
+  --evaluation /path/to/saved-evaluation/evaluation.json \
+  --images-archive /path/to/original-dataset.zip \
+  --hartley-dir ../resistor-pose-inference \
+  --max-overlays 20 \
+  --output out/analysis-new
+
+# Optional: import the existing external audit's capture/configuration metadata.
+python -m breadboard analyze \
+  --evaluation out/a4a-final-verification/test_external_cache_equivalent0/gated-max-cardinality-v1-8 \
+  --audit-dir ../vision-experiments/outputs/bias-audit-2026-11-21 \
+  --output out/analysis-external
+~~~
+
+The last example analyzes the **existing A4a verification artifact**, whose
+provenance identifies a format adaptation of the pre-A3 historical prediction
+cache. It does not generate a new A3 run or a new evaluation.
+
+Python entry point:
+
+~~~python
+from breadboard.analysis import analyze_evaluation
+
+report = analyze_evaluation(
+    "out/a4a-rp170-verified", "out/analysis-api",
+    max_overlays=20,
+    # images_archive="/path/to/relocated/dataset.zip",
+    # hartley_dir="../resistor-pose-inference",
+    # audit_dir="../vision-experiments/outputs/bias-audit-2026-11-21",
+)
+print(report["failure_counts"], report["visualization_counts"])
+~~~
+
+Both entry points require a new output directory, even if an existing one is
+empty. CLI exit `0` means the report was generated; missing assets/overlays and
+subgroup limitations are recorded in the report rather than treated as new model
+failures. Exit `2` means invalid/inconsistent source records, configuration, or
+output location. `--max-overlays 0` produces tables without requiring image assets
+or visualization helpers. The overlay limit does not limit analysis or rankings.
+
+### Failure definitions and rankings
+
+- False positives and misses come directly from A4a's unmatched predictions and
+  ground-truth objects. Unmatched predictions have **no assigned endpoint error**.
+  A wrong pose outside the match gate can yield both FP and FN; A4b does not infer
+  that correspondence or label its cause.
+- A matched resistor is a localization failure when A4a records that its maximum
+  endpoint error exceeds `endpoint_px`. It remains a detection TP under A4a's
+  `match_px` gate. Threshold equality is accepted, as in A4a.
+- Images rank by descending FP+FN count, then matched localization-failure count,
+  then largest matched endpoint error, with filename as a deterministic tie break.
+  This is error-count triage, not a normalized comparison across scene densities.
+- Predictions rank FP first (higher confidence first), then localization failures
+  by error, then within-tolerance matches by error. The latter are explicitly
+  labeled successful at the configured tolerance; a large rank alone is not failure.
+- Unevaluated/rejected/failed inputs remain separate, with original status/reason.
+  They do not enter object accuracy denominators or the worst evaluated-image list.
+  A4a's original source statuses also retain postprocessing/visualization failures.
+
+### Verified overlays and reuse
+
+Overlays use the original ZIP member recorded by A4a. A4b checks the archive
+checksum, individual image checksum, A3/dataset canonical coordinate space,
+dimensions, and EXIF orientation. `--images-archive` can relocate the same archive;
+it cannot silently replace it. Raw photographs are not used as canonical backgrounds.
+If a check fails, the image gets an explicit visualization limitation and no overlay.
+
+Hartley's existing `helpers.draw_keypoints`, loaded through A3's helper loader,
+draws the same boxes/vertices used by A3. The helper defaults to the sibling
+`resistor-pose-inference` checkout; `--hartley-dir` or `BREADBOARD_HARTLEY_DIR`
+overrides it. Pillow pair lines and cross/square markers adapt the existing
+`inspect_failures.py` and `evaluate_exact_holes.py` drawing patterns. The
+top-level `inspect_failures.py` script is not imported because it runs inference.
+Its matching/scoring code and the historical bias-summary scorer are not rerun.
+
+Green crosses mark matched ground-truth endpoints; magenta crosses mark missed
+objects. Cyan squares mark matched predictions within tolerance, amber squares
+mark matched localization failures, and red squares mark false positives.
+Shared M labels identify saved pairs; prediction labels include confidence and
+maximum error when assigned. Labels and marker shapes supplement color.
+The legend sits above the image; coordinates within the photo are unchanged.
+Out-of-frame predictions remain unchanged numerically and are flagged as clipped
+for display. No predicted holes are presented as ground truth.
+
+Original annotation files and A3 raw files need not still be present: the saved
+A4a matches and unmatched objects contain the evaluated endpoints. Missing
+annotation assets are reported. Missing/malformed endpoints in A4a itself are an
+invalid source, not an empty annotation set.
+
+### Breakdowns and interpretation
+
+Orientation follows the existing audit/exact-hole definition using **ground-truth**
+geometry: horizontal at angles up to 22.5 degrees, vertical from 67.5 degrees, and
+diagonal otherwise. Degenerate or unverifiable geometry is unknown. Orientation
+recall and within-tolerance fractions use GT denominators. FP objects have no
+assigned GT orientation, so subgroup precision/F1 is not invented.
+
+Confidence bins `[0,0.5)`, `[0.5,0.75)`, `[0.75,0.9)`, and `[0.9,1]` describe
+already-retained predictions and their precision/localization outcomes; this is
+not a threshold sweep. Misses have no confidence. Error-magnitude counts distinguish
+zero error, positive error within tolerance, and error exceeding tolerance, using
+saved matched errors only. Exact values remain in the prediction rankings.
+
+Optional `--audit-dir` consumes the existing `data-audit.json`, `records.json`,
+and `scored-records.json`. Dataset/annotation/checkpoint hashes and per-image hashes
+must agree with A4a. Only capture/group metadata is imported, not historical scores:
+existing inferred cluster IDs, brightness groups, and board regions. Their source
+checksums are recorded. Unknown metadata is explicitly unknown; filename similarity
+is not used to invent physical-build membership. Invalid optional metadata disables
+those groups with a reason while preserving the evaluation analysis.
+
+Configuration/capture summaries pool descriptive counts within each group.
+Repeated photos are not independent builds, imported clusters are not verified
+physical configurations, and unknown does not mean one common build. No statistical
+significance, overfitting, or systematic-bias claim is made. Camera/exposure and
+other unavailable capture metadata remain unknown.
+
+### Outputs (schema version 1)
+
+| Output | Contents |
+|---|---|
+| `analysis.json` | Unchanged A4a metrics/coverage/settings; source file hashes; failure counts; complete image/prediction rankings; missed and unevaluated records; breakdowns; optional metadata provenance; per-image overlay statuses |
+| `report.html` | Standalone developer report with overall results, failure types, top rankings, breakdowns, limitations, and embedded PNGs; links to individual overlays and the full JSON |
+| `overlays/image-NNNNNN.png` | Up to `max_overlays` verified images, selected in ranking order; no asset or model copies |
+
+The report uses escaped static HTML/CSS and base64 images, with no scripts, web
+framework, server, or external resources. The original evaluation files and
+historical analysis outputs remain unchanged. Generated outputs belong under the
+ignored `out/` directory.
+
+### Local verification
+
+Existing `out/a4a-rp170-verified` results produced a report with two overlays,
+no scored object failures, 153 unevaluated dataset images, and one unmatched invalid
+run input. The saved external 8-pixel evaluation produced 4 FP, 3 FN, and no
+*matched* localization failures: here the match gate equals the endpoint tolerance,
+so the out-of-gate poses remain unmatched. Horizontal recall is 22/22 and vertical
+recall is 42/45; these are descriptive counts, not a causal orientation effect.
+The optional audit metadata supplied 13 inferred configuration groups. Default
+visualization selection rendered 20 images; all 67 images were analyzed.
+
+~~~bash
+python -m pytest tests/test_analysis.py -q
+# Opt-in checks consume existing saved artifacts and use the real renderer.
+BREADBOARD_ANALYSIS_LOCAL_ASSETS=1 \
+python -m pytest tests/test_analysis_local.py -v
+~~~
+
+Local generated reports: [RP170 smoke analysis](out/a4b-rp170-report/report.html)
+and [external error analysis](out/a4b-external-report/report.html). These artifacts
+are ignored by Git. The external report embeds 20 PNGs (about 12 MB); reduce
+the overlay limit for a smaller standalone file.
+
+Verification: 31 focused A4b tests and both opt-in local checks passed. The full
+Classifier suite passed 632 tests with 62 skips (58 existing asset-dependent
+tests, two opt-in A4a checks, and two opt-in A4b checks). Repository lint and format
+checks passed. Type checking remains unverified because pyright is not installed;
+no packages were installed or upgraded.
+
+The local tests support `BREADBOARD_A4A_RP170`, `BREADBOARD_A4A_EXTERNAL`, and
+`BREADBOARD_AUDIT_DIR` overrides for relocated saved results. They compare report
+metrics/coverage to A4a, check source hashes remain unchanged, and decode the
+embedded images. Routine tests use tiny generated fixtures and mock the renderer;
+they explicitly fail if inference or matching is invoked.
+
+For A5, the reusable boundary is the recorded source checksums, evaluation
+settings/policies, coverage, and schema-v1 analysis records. Unknown metadata stays
+unknown and unequal coverage must remain visible. No model comparison or
+interactive menu is implemented by A4b.
+
 ## Try it
 
 The example circuits live in `examples/`. The BasicBoard ones are built from its **measured**

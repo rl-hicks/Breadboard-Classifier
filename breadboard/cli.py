@@ -212,6 +212,27 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
     return 0 if report["status"] == "complete" else 1
 
 
+def cmd_analyze(args: argparse.Namespace) -> int:
+    from breadboard.analysis import analyze_evaluation
+
+    try:
+        report = analyze_evaluation(
+            args.evaluation,
+            args.output,
+            images_archive=args.images_archive,
+            hartley_dir=args.hartley_dir,
+            audit_dir=args.audit_dir,
+            max_overlays=args.max_overlays,
+        )
+    except (ValueError, KeyError, OSError) as exc:
+        print(f"analysis failed: {exc}", file=sys.stderr)
+        return 2
+    print(f"Failure counts: {report['failure_counts']}")
+    print(f"Visualization statuses: {report['visualization_counts']}")
+    print(f"Report: {Path(report['output_dir']) / 'report.html'}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -m breadboard",
@@ -308,6 +329,38 @@ def main(argv: list[str] | None = None) -> int:
         help="vision-experiments repository containing scoring helpers",
     )
     evaluate.set_defaults(func=cmd_evaluate)
+
+    analyze = sub.add_parser("analyze", help="inspect saved A4a errors without rescoring")
+    analyze.add_argument(
+        "--evaluation", required=True, type=Path, help="evaluation.json or its directory"
+    )
+    analyze.add_argument(
+        "-o",
+        "--output",
+        required=True,
+        type=Path,
+        help="new analysis directory; existing directories are refused",
+    )
+    analyze.add_argument(
+        "--images-archive",
+        type=Path,
+        help="relocated dataset ZIP; must match the recorded checksum",
+    )
+    analyze.add_argument(
+        "--hartley-dir", type=Path, help="existing A3 visualization helpers"
+    )
+    analyze.add_argument(
+        "--audit-dir",
+        type=Path,
+        help="optional existing bias-audit directory for inferred groups",
+    )
+    analyze.add_argument(
+        "--max-overlays",
+        type=int,
+        default=20,
+        help="render this many ranked images (default 20; 0 = tables only)",
+    )
+    analyze.set_defaults(func=cmd_analyze)
 
     args = ap.parse_args(argv)
     return args.func(args)
