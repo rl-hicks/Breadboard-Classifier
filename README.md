@@ -873,6 +873,188 @@ settings/policies, coverage, and schema-v1 analysis records. Unknown metadata st
 unknown and unequal coverage must remain visible. No model comparison or
 interactive menu is implemented by A4b.
 
+## Model comparison and run tracking (A5)
+
+A5 inventories existing files and compares saved A4a results. It does not load
+models, datasets, or annotation archives, rerun inference/evaluation/analysis, or
+maintain a separate index/database. A4b's saved-record validator and HTML table
+utility are reused; A2 validates the **recorded registry snapshots** rather than
+requiring historical runs to match today's registry or asset paths.
+
+### Discover runs
+
+With A1's environment activated, from the repository root:
+
+~~~bash
+python -m breadboard runs list --root out/
+python -m breadboard runs list --root out/ --json
+~~~
+
+~~~python
+from breadboard.runs import discover_runs
+
+records = discover_runs("out")
+for record in records:
+    print(record["type"], record["record_status"], record["location"])
+~~~
+
+Discovery recognizes `run.json` (A3), `evaluation.json` plus its companion files
+(A4a), and `analysis.json` (A4b). Each record includes its location/type, model and
+checkpoint, dataset/split when known, inference/evaluation settings, processed and
+evaluated image counts, source completion/failure statuses, coverage, and metrics.
+`images_processed` counts non-pending input attempts, including failed attempts;
+it is not a count of successful detections. Inference runs have no established
+dataset/split unless that identity is recorded by evaluation.
+
+`record_status` describes the artifact's validity separately from the original
+run's `status`. A complete, readable evaluation with partial image coverage remains
+a valid artifact, with its missing coverage explicitly shown. Pending inference,
+missing referenced outputs, changed/missing analysis sources, malformed JSON, and
+orphan prediction/evaluation files receive explicit issues. Missing roots produce
+a missing record; empty directories produce an empty list. Directory symlinks and
+environment/Git/cache directories are not traversed.
+
+Existing `vision-experiments` `inference-metadata.json` and `summary.json` files
+are identified as `unsupported_legacy` when no standard manifest exists. Their
+available metadata is shown without inventing A3/A4 identities. The historical
+confidence/resolution sensitivity scripts rescore cached predictions, so A5 does
+not execute them or silently reinterpret those summaries as comparable A4a runs.
+
+The inventory is returned/printed, not saved as an index. CLI exit `0` means no
+invalid/incomplete records were found (an empty inventory is also valid); `1`
+signals missing, malformed, unreadable, or incomplete records. Readable legacy
+records are explicitly unsupported rather than treated as corrupted runs.
+
+### Compare saved evaluations
+
+~~~bash
+python -m breadboard compare \
+  --evaluations out/eval-a out/eval-b \
+  --analysis-root out/ \
+  --output out/comparison
+~~~
+
+~~~python
+from breadboard.comparison import ComparisonError, compare_evaluations
+
+try:
+    comparison = compare_evaluations(
+        ["out/eval-a", "out/eval-b"], "out/comparison-api",
+        analysis_root="out",
+    )
+except ComparisonError as error:
+    print(error)
+    print(error.decisions)  # per-run reasons and image-population differences
+~~~
+
+Accepts two or more distinct evaluation directories or `evaluation.json` paths.
+The first is the baseline; every other run receives differences relative to it.
+Existing output directories, including empty ones, are refused. CLI exit `0`
+means a comparison was generated; `2` means invalid input/output or incompatible
+results. Rejected comparisons do not create an output directory.
+
+Strict compatibility requires:
+
+- Identical dataset ID, split, asset/annotation checksums, annotation format,
+  selected dataset image members, coordinate space, and image dimensions.
+- Compatible component classes and keypoint schema/names/interchangeability.
+  Endpoint ordering can differ only for interchangeable schemas; unknown ordering
+  is rejected. Model and dataset schemas must also agree within each run.
+- Identical matching, endpoint-order, and deduplication policies and settings,
+  including match gate, endpoint tolerance, and deduplication tolerance.
+- Identical recorded scoring-helper and evaluation implementation checksums.
+  This conservative check can reject even formatting-only code revisions; there
+  is no unchecked override claiming those revisions are equivalent.
+- Identical **evaluated** image populations, with member identities, image byte
+  checksums, and saved ground-truth objects agreeing across runs.
+
+Architecture, model ID, checkpoint, inference confidence, evaluation confidence,
+and supported inference resolution may intentionally differ. These settings remain
+visible in the results. Saved evaluation confidence cannot be below its inference
+cache threshold. A4a metrics are copied, not recalculated.
+
+Partial coverage is permitted only when the exact evaluated population agrees.
+An equal image count is insufficient. Rejection details list images present only
+in either population and any identity/ground-truth mismatches. All split images
+and run-only failed inputs remain visible in the output, with original statuses
+and unavailable metrics represented as null. **No shared-image intersection or
+subset rescoring is implemented.** Compatibility does not prove physical-build
+independence or held-out dataset separation.
+
+### Outputs (schema version 1)
+
+| File | Contents |
+|---|---|
+| `comparison.json` | Run identities and source checksums; strict compatibility decisions; shared evaluation configuration; unchanged per-run metrics and coverage; differences from baseline; per-image results/differences; run-only failures; A4b links; limitations |
+| `comparison.html` | Standalone static HTML/CSS with side-by-side model/settings/metrics, differences, coverage, per-image results, compatibility decisions, and links to existing A4b reports |
+
+Differences mean **run minus baseline**. Precision/recall/F1 differences use
+fractions; tolerance-success differences use percentage points; endpoint-error
+differences use pixels. Undefined endpoint summaries/success rates remain null
+rather than becoming zero. TP/FP/FN and matched localization metrics are shown
+together: a change in TP can change the matched-object population contributing to
+mean/median/p90/max errors. No significance test or automatic model winner is inferred.
+
+A4b links require all three saved source checksums (evaluation, per-image, matches)
+to agree with the compared evaluation. Missing/stale analyses are reported during
+link discovery. `--analysis-root` selects the search directory; by default A5 uses
+the common parent of the evaluation directories, avoiding a filesystem-root scan.
+HTML links are local and relative where possible; preserve their relative locations
+when moving reports. The comparison's tables are standalone and require no scripts,
+web framework, external resources, or server.
+
+Duplicate evaluation paths are refused. Repeated source inference checksums receive
+a prominent limitation: repeated evaluation artifacts are not independent model
+runs. The output records source inference metadata, including provenance of any
+earlier cache-format adaptation.
+
+### Actual verification and limits
+
+Local discovery found 4 A3 inference manifests, 20 A4a evaluations, and 6 A4b
+analyses. The compatible real check used:
+
+- `out/a4a-rp170-verified`
+- `out/a4a-final-verification/test_actual_a3_saved_run0/evaluation`
+
+These are two existing evaluations of the **same saved A3 predictions**, covering
+the same 2 of 155 RP170 validation images. Both have TP=6, FP=0, FN=0; all reported
+metric differences are zero. The source files remain unchanged and existing A4b
+reports are linked. This verifies artifact comparison and reproducibility, **not
+performance differences between independently executed models or checkpoints**.
+No compatible pair of different-checkpoint real evaluations is available locally.
+
+The existing external evaluations at 8 px and 16 px were rejected, with the
+differing match/endpoint settings identified. No replacement evaluation or
+manufactured real-world run was created.
+
+~~~bash
+python -m pytest tests/test_comparison.py -q
+BREADBOARD_COMPARISON_LOCAL_ASSETS=1 \
+python -m pytest tests/test_comparison_local.py -v
+~~~
+
+The generated local verification report is
+[RP170 repeated-evaluation comparison](out/a5-rp170-comparison/comparison.html)
+with [machine-readable results](out/a5-rp170-comparison/comparison.json);
+both are ignored by Git.
+
+Verification with A1's environment: 31 focused A5 tests and both opt-in real-artifact
+checks passed. The full Classifier suite passed **663 tests**, with 64 skips
+(58 existing asset-dependent tests and six opt-in A4a/A4b/A5 checks). Repository lint,
+formatting, and diff checks passed. Type checking remains unverified because
+pyright is not installed. No packages were installed or upgraded, and A4b source
+hashes still match its completed verification report.
+
+The opt-in tests use the existing `out/` layout; `BREADBOARD_RUNS_ROOT` can relocate
+it. Routine tests use small synthetic saved artifacts and fail if inference,
+evaluation, or A4b analysis is invoked. They exercise intentional metadata
+differences, strict incompatibilities, coverage, null metrics, discovery problems,
+source preservation, report links, and output protection.
+
+A6 can consume the discovery records and structured compatibility decisions.
+Incomplete records, source execution status, and partial coverage remain separate
+concepts for presentation. A5 adds no interactive menu.
+
 ## Try it
 
 The example circuits live in `examples/`. The BasicBoard ones are built from its **measured**

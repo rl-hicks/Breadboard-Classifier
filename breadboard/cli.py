@@ -233,6 +233,65 @@ def cmd_analyze(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_runs_list(args: argparse.Namespace) -> int:
+    from breadboard.runs import discover_runs
+
+    records = discover_runs(args.root)
+    if args.json:
+        print(json.dumps(records, indent=2, allow_nan=False))
+    elif not records:
+        print("No runs found.")
+    else:
+        for record in records:
+            print(
+                f"{record['type']} {record['record_status']}/{record['status']} "
+                f"{record['location']}"
+            )
+            print(
+                f"  model={record['model_id']} checkpoint={record['checkpoint_sha256']} "
+                f"dataset={record['dataset_id']} split={record['split']}"
+            )
+            print(
+                f"  processed={record['images_processed']} "
+                f"evaluated={record['images_evaluated']} metrics={record['metrics']}"
+            )
+            print(f"  inference={record['inference_settings']}")
+            print(f"  evaluation={record['evaluation_settings']}")
+            for issue in record["issues"]:
+                print(f"  note: {issue}")
+    return int(
+        any(
+            r["record_status"]
+            in ("invalid", "missing", "unreadable", "missing_manifest", "incomplete")
+            for r in records
+        )
+    )
+
+
+def cmd_compare(args: argparse.Namespace) -> int:
+    from breadboard.comparison import compare_evaluations
+
+    try:
+        report = compare_evaluations(
+            args.evaluations,
+            args.output,
+            analysis_root=args.analysis_root,
+        )
+    except (ValueError, OSError) as exc:
+        print(f"comparison rejected: {exc}", file=sys.stderr)
+        return 2
+    print(
+        f"Compatible: {len(report['runs'])} evaluations, "
+        f"{report['compatibility']['evaluated_image_count']} evaluated images."
+    )
+    if report["repeated_source_inference"]:
+        print(
+            "Note: inputs reuse a source inference run; these are not independent runs."
+        )
+    print(f"Report: {Path(report['output_dir']) / 'comparison.html'}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -m breadboard",
@@ -361,6 +420,29 @@ def main(argv: list[str] | None = None) -> int:
         help="render this many ranked images (default 20; 0 = tables only)",
     )
     analyze.set_defaults(func=cmd_analyze)
+
+    runs = sub.add_parser("runs", help="discover existing filesystem run artifacts")
+    run_sub = runs.add_subparsers(dest="runs_command", required=True)
+    listing = run_sub.add_parser("list", help="list A3/A4 manifests and metadata issues")
+    listing.add_argument("--root", required=True, type=Path)
+    listing.add_argument("--json", action="store_true", help="machine-readable inventory")
+    listing.set_defaults(func=cmd_runs_list)
+
+    compare = sub.add_parser("compare", help="strictly compare saved A4a evaluations")
+    compare.add_argument("--evaluations", required=True, nargs="+", type=Path)
+    compare.add_argument(
+        "-o",
+        "--output",
+        required=True,
+        type=Path,
+        help="new output directory; existing directories are refused",
+    )
+    compare.add_argument(
+        "--analysis-root",
+        type=Path,
+        help="directory to search for checksum-matched A4b reports",
+    )
+    compare.set_defaults(func=cmd_compare)
 
     args = ap.parse_args(argv)
     return args.func(args)
