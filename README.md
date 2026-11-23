@@ -29,6 +29,56 @@ scripts. All A1 changes were made on feature branch
 CPython 3.12, CPU**; verified on Ubuntu 24.04 with Python 3.12.3 and uv 0.11.28.
 GPU, native Windows, other Python minors, and YOLO are outside A1.
 
+### Repository and script handoff
+
+The toolkit changes are on `feat/a1-reproducible-cv-environment`, based on team
+Classifier commit `80a3176610d7c2093612f2647c574dd19d4ff97f`. The branch and final
+handoff commits are local until the owner explicitly publishes or transfers them;
+a clone of the public default branch alone does **not** contain this toolkit.
+After the feature branch is made available, start with:
+
+```bash
+git clone https://github.com/rl-hicks/Breadboard-Classifier.git
+git -C Breadboard-Classifier switch --track origin/feat/a1-reproducible-cv-environment
+git clone https://github.com/hartleyblakey/resistor-pose-inference.git
+git -C resistor-pose-inference switch -c feat/a1-rf-imports \
+  10bbb1da60e775a662c9ee3d20331a383213d3a6
+```
+
+Alternatively, use a team-transferred Git checkout containing the final local
+commits. Record `git rev-parse HEAD` in both checkouts when handing them over.
+The already-committed Hartley compatibility revision is
+`ed24a0c81c04493a8cb7f853d40319e132d1c5b6`, based exactly on the audited upstream
+revision above. It contains only the supplied import patch. Do not assume that
+local commit is available from Hartley's public remote: applying the checked-in
+patch below reproduces its source changes without requiring an unpublished branch.
+If you already created `feat/a1-rf-imports` with the clone commands above, omit the
+duplicate `git switch -c` below and proceed with `git apply --check`.
+
+**The existing `vision-experiments` workspace is not a Git repository.** There is
+no verified clone URL or commit to invent. Obtain its existing scripts directly
+from the team and retain their upstream attribution. At minimum, A4a needs
+`scripts/evaluate_resistors.py`; A1's existing import verification also needs
+`scripts/evaluate_exact_holes.py`. A4b's optional capture-group metadata comes from
+the existing bias-audit outputs; those outputs are not needed for basic evaluation
+or error analysis. No experimental scripts or assets are installed by `uv sync`.
+
+Verified script SHA256 values for this handoff:
+
+| Local workspace file | SHA256 |
+|---|---|
+| `scripts/evaluate_resistors.py` | `6a6297459378508ac907e2af5021047f24c7da51d6160131d9af8c071b390ebe` |
+| `scripts/evaluate_exact_holes.py` | `3e3f4ba6825122283d8c79695439a977e0a0246f10d7741273b640875002347e` |
+| `scripts/audit_user_resistors.py` (historical audit) | `45ce674bac8cfe8e2e199d1f7e1ff9bf99c73aa5bfa8b198d617f20b9ea96d80` |
+| Hartley `helpers.py` at the pinned revision | `a37eb15da3a29b834155840cb77494da787b4e9c5218e2acbb5b6fd7a322fd60` |
+
+Compare `sha256sum` output with this table after obtaining the scripts. Also obtain
+the existing model, image archives, and annotation JSON separately from the team;
+A2's checksums verify those files. Their distribution and local asset-root
+configuration are manual handoff requirements, not missing automated downloads.
+This keeps the toolkit connected to the existing scoring and normalizer code
+without silently vendoring another evaluation system.
+
 ### Reproduce the environment
 
 Prerequisites: Python 3.12 with venv support and uv 0.11.28 on PATH (for example,
@@ -76,7 +126,10 @@ uv pip check --python .venv/bin/python
 .venv/bin/python -B verify.py
 ```
 
-Skip patch application when the Hartley checkout already contains these changes.
+Skip patch application when the Hartley checkout already contains these changes
+(e.g. `ed24a0c`). From the Classifier directory,
+`git -C ../resistor-pose-inference apply --reverse --check "$PWD/environments/cv/hartley-rf-only.patch"`
+checks that the supplied patch is already present without changing files.
 `uv sync` creates only `environments/cv/.venv/`; do not override
 `UV_PROJECT_ENVIRONMENT` to point to either old environment. The lock includes the
 default development group for the tests below. Use `--locked`, not an update or
@@ -1172,6 +1225,61 @@ external-asset root. Generated reports remain ignored by Git.
 Before handoff, review/commit the feature-branch changes, configure each developer's
 local asset roots and run the documented verifier on that machine. No dependencies,
 checkpoints or datasets were installed, downloaded or changed for A6.
+
+## Final toolkit acceptance and Git handoff
+
+Final acceptance on **2026-11-23** used the existing A1 Linux/WSL CPU environment.
+No additional feature or dependency was introduced during handoff.
+
+- Full Classifier suite with all six local-artifact tests enabled:
+  **703 passed, 58 skipped**. The skips require unavailable photo/hardware fixtures.
+- Existing `vision-experiments` exact-hole algorithm regressions:
+  **24 passed**. These tests do not establish physical-hole model accuracy.
+- Repository lint, formatting and whitespace checks passed. Pyright was not
+  available; the type-check stage of `.claude/verify.sh` remains unverified.
+- `uv sync --locked --offline --dry-run` resolved the lock without network access;
+  its only proposed refresh was the local editable Classifier package. No sync,
+  reinstall, upgrade or fresh environment creation was performed during this
+  final check. `uv pip check` passed for 79 installed distributions.
+- A1 full verification matched all 78 locked registry distribution versions,
+  verified the existing checkpoint hash, loaded at 696 and passed sample inference
+  and the Netlist round trip. All four A2 asset checksums matched before and after
+  the workflow.
+- Fresh direct-CLI inference succeeded on two existing canonical RP170 images
+  at confidence 0.5 and again at 0.65, plus Hartley's existing raw photograph.
+  Visualizations and predicted partial Netlists were generated.
+- Both canonical evaluations covered exactly **2/155** validation images:
+  **TP=6, FP=0, FN=0**, mean matched endpoint error **0.784 px**, and **100%**
+  of matched resistors within 8 px. The remaining 153 images were explicitly
+  unevaluated; CLI exit 1 correctly reported partial coverage.
+- Error analysis generated two overlays and retained the exact evaluation metrics
+  and coverage. Strict comparison accepted the two distinct inference runs and
+  reported zero metric differences. This tiny, repeated-configuration sample is
+  a functional smoke check, not a generalization or independence claim.
+- A real terminal session used option 6 to compare those saved evaluations.
+  Direct commands worked without the menu; noninteractive menu invocation was
+  explicitly refused with exit 2.
+
+Local verification artifacts are under `out/final-handoff-20261123/`, including
+`commands.json`, per-command logs, registry checks, fresh inference/evaluation
+outputs, [analysis](out/final-handoff-20261123/analysis/report.html),
+[direct comparison](out/final-handoff-20261123/comparison/comparison.html) and
+[menu comparison](out/final-handoff-20261123/menu-comparison/comparison.html).
+These links are local verification evidence, not files included in a clone.
+All generated outputs, local configuration and environments remain ignored.
+
+A cold review covered the complete feature diff and Hartley's import patch.
+No blocking defect, secret, machine-specific source path, or unintended binary
+asset was found in the feature additions. Existing inference, scoring, analysis
+and comparison algorithms were unchanged during this final handoff.
+
+The team still needs to publish or transfer the reviewed feature commits,
+provide the existing scripts/assets, configure local paths and run the verifier
+on each developer's machine. Hartley's `ed24a0c` compatibility commit stays in its
+own repository; the Classifier carries its reproducible patch. No merge or push
+is performed as part of acceptance. GPU, YOLO, native Windows execution, exact-hole
+accuracy and independently verified physical-build splits remain unsupported or
+unverified.
 
 ## Try it
 
